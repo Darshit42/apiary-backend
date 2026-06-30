@@ -6,4 +6,3 @@ venv/
 .env.local
 *.egg-info/
 .ruff_cache/
-openapi.json

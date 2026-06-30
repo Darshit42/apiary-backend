@@ -67,14 +67,27 @@ class Metrics(BaseModel):
     # The dashboard's top strip — computed in the backend from engine data.
     resolved_zero_touch: int
     total_resolved: int
+    # Of issues the FLEET took, fraction resolved hands-off (no human). Denominator
+    # is fleet_routed, not all issues.
     zero_touch_rate: float | None
-    cost_per_resolved_usd: float | None
-    false_positive_rate: float | None
-    # supporting counts for context
+
+    # Two cost-per-resolved numbers (denominator = total_resolved for both):
+    #  - fully_loaded: ALL spend incl. classify cost of escalated issues (pricing).
+    #  - fleet_marginal: fleet-attributable spend only (efficiency).
+    fully_loaded_cost_per_resolved_usd: float | None
+    fleet_marginal_cost_per_resolved_usd: float | None
+
+    # Lower-bound "fleet issues that needed a human": fleet-routed issues that ended
+    # quarantined (token-cap/stuck/blocked or misjudged). Rejected-after-PR is NOT
+    # modelled yet, so this UNDER-counts true classifier false positives.
+    fleet_needs_human_rate: float | None
+
+    # supporting counts / transparency
     fleet_routed: int
     escalated: int
     quarantined: int
     total_cost_usd: float
+    fleet_cost_usd: float
 
 
 class Health(BaseModel):

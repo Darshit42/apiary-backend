@@ -28,25 +28,39 @@ def compute_metrics(queue: list[dict], attempts: list[dict], cost: dict) -> Metr
     )
     zero_touch_rate = (resolved_zero_touch / fleet_routed) if fleet_routed else None
 
-    # Cost: classify spend + per-attempt fix cost.
-    classify_usd = float(cost.get("classify", {}).get("usd", 0) or 0)
+    # Cost. Two views, same denominator (resolved issues):
+    #  - fully_loaded: total spend = ALL classify cost (incl. escalated issues'
+    #    classify spend) + all fix/attempt cost. The pricing number.
+    #  - fleet_marginal: fleet-attributable spend = classify cost of FLEET issues
+    #    only + attempt cost (attempts only exist for fleet issues). The efficiency
+    #    number. Needs per-issue classify cost from /v1/cost.by_issue.
+    classify_usd_total = float(cost.get("classify", {}).get("usd", 0) or 0)
     attempts_usd = sum(float(a.get("cost_estimate", 0) or 0) for a in attempts)
-    total_cost = round(classify_usd + attempts_usd, 6)
-    cost_per_resolved = round(total_cost / total_resolved, 6) if total_resolved else None
+    fleet_classify_usd = sum(
+        float(r.get("usd", 0) or 0)
+        for r in cost.get("by_issue", [])
+        if r.get("phase") == "classify" and r.get("issue_number") in fleet_numbers
+    )
+    total_cost = round(classify_usd_total + attempts_usd, 6)
+    fleet_cost = round(fleet_classify_usd + attempts_usd, 6)
+    fully_loaded = round(total_cost / total_resolved, 6) if total_resolved else None
+    fleet_marginal = round(fleet_cost / total_resolved, 6) if total_resolved else None
 
-    # False positive = classifier routed to fleet (judged suitable) but it ended
-    # quarantined (needs human). Of fleet-routed issues, the quarantined fraction.
+    # Lower-bound "fleet issues that needed a human": fleet-routed issues that ended
+    # quarantined. NOT a clean classifier-false-positive measure (see schema note).
     fleet_quarantined = len(fleet_numbers & quarantined_numbers)
-    false_positive_rate = (fleet_quarantined / fleet_routed) if fleet_routed else None
+    fleet_needs_human_rate = (fleet_quarantined / fleet_routed) if fleet_routed else None
 
     return Metrics(
         resolved_zero_touch=resolved_zero_touch,
         total_resolved=total_resolved,
         zero_touch_rate=zero_touch_rate,
-        cost_per_resolved_usd=cost_per_resolved,
-        false_positive_rate=false_positive_rate,
+        fully_loaded_cost_per_resolved_usd=fully_loaded,
+        fleet_marginal_cost_per_resolved_usd=fleet_marginal,
+        fleet_needs_human_rate=fleet_needs_human_rate,
         fleet_routed=fleet_routed,
         escalated=escalated,
         quarantined=quarantined,
         total_cost_usd=total_cost,
+        fleet_cost_usd=fleet_cost,
     )

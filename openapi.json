@@ -699,6 +699,22 @@
               }
             ],
             "title": "Quarantine Reason"
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "overlap_skips": {
+            "type": "integer",
+            "title": "Overlap Skips",
+            "default": 0
           }
         },
         "type": "object",

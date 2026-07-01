@@ -31,6 +31,10 @@ class QueueIssue(BaseModel):
     confidence: float | None = None
     quarantined: int = 0
     quarantine_reason: str | None = None
+    # Coordination (beads): set when this issue is deferred because its predicted
+    # area overlaps an in-flight claim. Advisory scheduling state, not a gate.
+    blocked_reason: str | None = None
+    overlap_skips: int = 0
 
 
 class Decision(BaseModel):

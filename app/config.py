@@ -21,5 +21,11 @@ class Settings(BaseSettings):
     # Dev-only stub identity. Auth is a later stage.
     dev_user_email: str = "dev@apiary.local"
 
+    # A periodic engine cycle older than this (seconds) is considered stale ->
+    # "the loop has stalled" (the thing you most need to see on an unattended run).
+    cycle_stale_seconds: int = 600
+    # Rate-limit is "healthy" while remaining stays above this fraction of the cap.
+    rate_healthy_fraction: float = 0.2
+
 
 settings = Settings()

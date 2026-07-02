@@ -92,6 +92,65 @@ class Metrics(BaseModel):
     quarantined: int
     total_cost_usd: float
     fleet_cost_usd: float
+    # Accumulation over the run (for the time-series line).
+    cost_series: list[CostPoint] = []
+
+
+class Event(BaseModel):
+    ts: str
+    kind: str
+    agent_id: str | None = None
+    issue_number: int | None = None
+    detail: str | None = None
+
+
+class AgentHealth(BaseModel):
+    agent_id: str
+    state: str
+    current_issue: int | None = None
+    tokens_since_last_pr: int = 0
+    nudges: int = 0
+    last_heartbeat: str | None = None
+    heartbeat_age_seconds: int | None = None
+    uptime_seconds: int | None = None       # since latest agent_spawned
+    state_age_seconds: int | None = None     # since latest state-transition event
+
+
+class CycleStatus(BaseModel):
+    component: str
+    last_run_at: str | None = None
+    age_seconds: int | None = None
+    stale: bool
+
+
+class FleetHealth(BaseModel):
+    agents: list[AgentHealth]
+    counts: dict[str, int]                   # working/stuck/dead/idle/active
+    cycles: list[CycleStatus]
+    timers_firing: bool                       # supervisor cycle fresh == loop alive
+
+
+class RateHealth(BaseModel):
+    remaining: int | None = None
+    limit: int | None = None
+    min_remaining: int | None = None
+    samples: int = 0
+    healthy: bool
+
+
+class RunHealth(BaseModel):
+    # The pass/fail strip for judging an unattended run.
+    fail_to_start: int                        # lost/failed work-order deliveries
+    unresolved_stalls: int                    # stuck without clean resolution
+    rate: RateHealth
+    timers_firing: bool
+    ok: bool                                  # overall pass/fail at a glance
+
+
+class CostPoint(BaseModel):
+    ts: str
+    cumulative_tokens: int
+    cumulative_usd: float
 
 
 class Health(BaseModel):

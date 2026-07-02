@@ -169,6 +169,73 @@
         }
       }
     },
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "dashboard"
+        ],
+        "summary": "Events",
+        "operationId": "events_api_v1_events_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Event"
+                  },
+                  "type": "array",
+                  "title": "Response Events Api V1 Events Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fleet/health": {
+      "get": {
+        "tags": [
+          "dashboard"
+        ],
+        "summary": "Fleet Health Endpoint",
+        "operationId": "fleet_health_endpoint_api_v1_fleet_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetHealth"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/run-health": {
+      "get": {
+        "tags": [
+          "dashboard"
+        ],
+        "summary": "Run Health Endpoint",
+        "operationId": "run_health_endpoint_api_v1_run_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunHealth"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/": {
       "get": {
         "tags": [
@@ -244,6 +311,89 @@
           "state"
         ],
         "title": "Agent"
+      },
+      "AgentHealth": {
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "title": "Agent Id"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "current_issue": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Issue"
+          },
+          "tokens_since_last_pr": {
+            "type": "integer",
+            "title": "Tokens Since Last Pr",
+            "default": 0
+          },
+          "nudges": {
+            "type": "integer",
+            "title": "Nudges",
+            "default": 0
+          },
+          "last_heartbeat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Heartbeat"
+          },
+          "heartbeat_age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat Age Seconds"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          },
+          "state_age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Age Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agent_id",
+          "state"
+        ],
+        "title": "AgentHealth"
       },
       "Attempt": {
         "properties": {
@@ -326,6 +476,69 @@
           "outcome"
         ],
         "title": "Attempt"
+      },
+      "CostPoint": {
+        "properties": {
+          "ts": {
+            "type": "string",
+            "title": "Ts"
+          },
+          "cumulative_tokens": {
+            "type": "integer",
+            "title": "Cumulative Tokens"
+          },
+          "cumulative_usd": {
+            "type": "number",
+            "title": "Cumulative Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ts",
+          "cumulative_tokens",
+          "cumulative_usd"
+        ],
+        "title": "CostPoint"
+      },
+      "CycleStatus": {
+        "properties": {
+          "component": {
+            "type": "string",
+            "title": "Component"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Seconds"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          }
+        },
+        "type": "object",
+        "required": [
+          "component",
+          "stale"
+        ],
+        "title": "CycleStatus"
       },
       "Decision": {
         "properties": {
@@ -468,6 +681,94 @@
         ],
         "title": "Decision"
       },
+      "Event": {
+        "properties": {
+          "ts": {
+            "type": "string",
+            "title": "Ts"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "issue_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Number"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ts",
+          "kind"
+        ],
+        "title": "Event"
+      },
+      "FleetHealth": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentHealth"
+            },
+            "type": "array",
+            "title": "Agents"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "cycles": {
+            "items": {
+              "$ref": "#/components/schemas/CycleStatus"
+            },
+            "type": "array",
+            "title": "Cycles"
+          },
+          "timers_firing": {
+            "type": "boolean",
+            "title": "Timers Firing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agents",
+          "counts",
+          "cycles",
+          "timers_firing"
+        ],
+        "title": "FleetHealth"
+      },
       "Health": {
         "properties": {
           "status": {
@@ -586,6 +887,14 @@
           "fleet_cost_usd": {
             "type": "number",
             "title": "Fleet Cost Usd"
+          },
+          "cost_series": {
+            "items": {
+              "$ref": "#/components/schemas/CostPoint"
+            },
+            "type": "array",
+            "title": "Cost Series",
+            "default": []
           }
         },
         "type": "object",
@@ -724,6 +1033,89 @@
           "state"
         ],
         "title": "QueueIssue"
+      },
+      "RateHealth": {
+        "properties": {
+          "remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "min_remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Remaining"
+          },
+          "samples": {
+            "type": "integer",
+            "title": "Samples",
+            "default": 0
+          },
+          "healthy": {
+            "type": "boolean",
+            "title": "Healthy"
+          }
+        },
+        "type": "object",
+        "required": [
+          "healthy"
+        ],
+        "title": "RateHealth"
+      },
+      "RunHealth": {
+        "properties": {
+          "fail_to_start": {
+            "type": "integer",
+            "title": "Fail To Start"
+          },
+          "unresolved_stalls": {
+            "type": "integer",
+            "title": "Unresolved Stalls"
+          },
+          "rate": {
+            "$ref": "#/components/schemas/RateHealth"
+          },
+          "timers_firing": {
+            "type": "boolean",
+            "title": "Timers Firing"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fail_to_start",
+          "unresolved_stalls",
+          "rate",
+          "timers_firing",
+          "ok"
+        ],
+        "title": "RunHealth"
       },
       "WorkspaceContext": {
         "properties": {

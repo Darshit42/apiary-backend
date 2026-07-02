@@ -48,3 +48,9 @@ class EngineClient:
 
     def cost(self) -> dict:
         return self._get("/v1/cost")
+
+    def events(self) -> list[dict]:
+        return self._get("/v1/events").get("events", [])
+
+    def rate(self) -> list[dict]:
+        return self._get("/v1/rate").get("samples", [])

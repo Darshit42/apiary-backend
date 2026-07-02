@@ -11,13 +11,17 @@ from app.db import get_db
 from app.deps import CurrentUser, WorkspaceCtx, get_current_user, get_engine, get_workspace
 from app.engine_client import EngineClient, EngineUnavailable
 from app.metrics import compute_metrics
+from app.monitoring import fleet_health, run_health
 from app.schemas import (
     Agent,
     Attempt,
     Decision,
+    Event,
+    FleetHealth,
     Health,
     Metrics,
     QueueIssue,
+    RunHealth,
     WorkspaceContext,
 )
 
@@ -79,3 +83,25 @@ def metrics(engine: EngineClient = Depends(get_engine)) -> Metrics:
     attempts_rows = _engine_or_503(engine.attempts)
     cost_doc = _engine_or_503(engine.cost)
     return compute_metrics(queue_rows, attempts_rows, cost_doc)
+
+
+@router.get("/events", response_model=list[Event])
+def events(engine: EngineClient = Depends(get_engine)) -> list[Event]:
+    return [Event.model_validate(e) for e in _engine_or_503(engine.events)]
+
+
+@router.get("/fleet/health", response_model=FleetHealth)
+def fleet_health_endpoint(engine: EngineClient = Depends(get_engine)) -> FleetHealth:
+    fleet_rows = _engine_or_503(engine.fleet)
+    event_rows = _engine_or_503(engine.events)
+    cycles = _engine_or_503(engine.health).get("cycles", {})
+    return fleet_health(fleet_rows, event_rows, cycles)
+
+
+@router.get("/run-health", response_model=RunHealth)
+def run_health_endpoint(engine: EngineClient = Depends(get_engine)) -> RunHealth:
+    event_rows = _engine_or_503(engine.events)
+    samples = _engine_or_503(engine.rate)
+    cycles = _engine_or_503(engine.health).get("cycles", {})
+    fh = fleet_health([], event_rows, cycles)   # reuse cycle/timers logic
+    return run_health(event_rows, samples, fh.timers_firing)

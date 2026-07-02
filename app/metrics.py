@@ -3,9 +3,21 @@
 """
 from __future__ import annotations
 
-from app.schemas import Metrics
+from app.schemas import CostPoint, Metrics
 
 _RESOLVED_OUTCOMES = {"pr_opened", "merged"}
+
+
+def _cost_series(cost: dict) -> list[CostPoint]:
+    """Cumulative tokens/usd over time from the engine's cost.series rows."""
+    pts: list[CostPoint] = []
+    tok = 0
+    usd = 0.0
+    for r in cost.get("series", []):
+        tok += int(r.get("tokens", 0) or 0)
+        usd = round(usd + float(r.get("usd", 0) or 0), 6)
+        pts.append(CostPoint(ts=str(r.get("ts")), cumulative_tokens=tok, cumulative_usd=usd))
+    return pts
 
 
 def compute_metrics(queue: list[dict], attempts: list[dict], cost: dict) -> Metrics:
@@ -63,4 +75,5 @@ def compute_metrics(queue: list[dict], attempts: list[dict], cost: dict) -> Metr
         quarantined=quarantined,
         total_cost_usd=total_cost,
         fleet_cost_usd=fleet_cost,
+        cost_series=_cost_series(cost),
     )

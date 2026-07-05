@@ -20,7 +20,8 @@ class Settings(BaseSettings):
 
     # Dev seed identity. The seed gives this user a password so you can log in
     # to the local dashboard immediately after seeding.
-    dev_user_email: str = "dev@apiary.local"
+    # Note: a real (non-reserved) TLD so it passes EmailStr validation at login.
+    dev_user_email: str = "dev@apiary.dev"
     dev_user_password: str = "devpassword"
 
     # --- Auth / sessions (Stage 2) ---

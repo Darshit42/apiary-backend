@@ -18,8 +18,26 @@ class Settings(BaseSettings):
     # Frontend dev origin for CORS.
     frontend_origin: str = "http://localhost:5173"
 
-    # Dev-only stub identity. Auth is a later stage.
+    # Dev seed identity. The seed gives this user a password so you can log in
+    # to the local dashboard immediately after seeding.
     dev_user_email: str = "dev@apiary.local"
+    dev_user_password: str = "devpassword"
+
+    # --- Auth / sessions (Stage 2) ---
+    # Opaque server-side session tokens in an httpOnly cookie (see app/auth.py).
+    session_cookie_name: str = "apiary_session"
+    session_cookie_secure: bool = True   # Secure flag; browsers allow it on localhost
+    session_cookie_samesite: str = "lax"
+    session_ttl_seconds: int = 60 * 60 * 24 * 14   # 14 days
+    # Login rate limit: max failed attempts per email within the window -> 429.
+    login_rate_limit: int = 5
+    login_rate_window_seconds: int = 300
+    # Invites / reset / verification token lifetimes.
+    invite_ttl_seconds: int = 60 * 60 * 24 * 7
+    reset_ttl_seconds: int = 60 * 60
+    # Email verification is scaffolded but optional: when False, unverified users
+    # can still log in (the flag/columns exist for when a mail provider lands).
+    require_email_verification: bool = False
 
     # A periodic engine cycle older than this (seconds) is considered stale ->
     # "the loop has stalled" (the thing you most need to see on an unattended run).

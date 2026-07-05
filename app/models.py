@@ -77,11 +77,14 @@ class User(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     email: Mapped[str] = mapped_column(String(320), unique=True)
     name: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    # SEAM (Stage 2, auth): filled by signup/login; no auth logic in this stage.
+    # Filled by signup/login (Stage 2 auth). Argon2id hash; never plaintext.
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Email verification is scaffolded/optional (settings.require_email_verification).
+    email_verified: Mapped[bool] = mapped_column(default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     memberships: Mapped[list["Membership"]] = relationship(back_populates="user")
+    sessions: Mapped[list["AuthSession"]] = relationship(back_populates="user")
 
 
 class Membership(Base):
@@ -144,3 +147,86 @@ class Setting(OrgScoped, Base):
     __table_args__ = (UniqueConstraint("workspace_id", "key", name="uq_setting_workspace_key"),)
 
     workspace: Mapped[Workspace] = relationship(back_populates="settings")
+
+
+# ---------------------------------------------------------------------------
+# Auth tables (Stage 2). None are OrgScoped: sessions span a user's orgs, and
+# invites/reset/verification tokens must be lookupable before an org context
+# exists. They live outside the org-isolation layer by design.
+# ---------------------------------------------------------------------------
+
+def _invite_role_column() -> Mapped[Role]:
+    return mapped_column(
+        SAEnum(Role, name="membership_role", values_callable=lambda e: [m.value for m in e],
+               create_type=False)
+    )
+
+
+class AuthSession(Base):
+    """Server-side session. The client holds only an opaque token (httpOnly
+    cookie); we store its hash. `current_org_id` is the session's active org,
+    switchable among the user's memberships. Forgery-proof: a tampered cookie
+    hashes to no row.
+    """
+
+    __tablename__ = "sessions"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    current_org_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("orgs.id", ondelete="SET NULL"), nullable=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user: Mapped[User] = relationship(back_populates="sessions")
+
+
+class Invite(Base):
+    """Pending invite of an email to an org at a role. Accepted at signup (or by
+    an existing user), which creates the membership.
+    """
+
+    __tablename__ = "invites"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    org_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("orgs.id", ondelete="CASCADE"), index=True
+    )
+    email: Mapped[str] = mapped_column(String(320), index=True)
+    role: Mapped[Role] = _invite_role_column()
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    invited_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EmailVerificationToken(Base):
+    """Scaffolded (settings.require_email_verification gates enforcement)."""
+
+    __tablename__ = "email_verification_tokens"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

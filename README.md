@@ -5,11 +5,11 @@ Reads engine state **only** over the engine's read-only export interface — it 
 opens the engine's SQLite. Frontend talks only to this service via the generated
 OpenAPI client.
 
-Read-only dashboard slice on a **multi-tenant foundation**: orgs are the tenant
+Multi-tenant dashboard API with **real session auth**: orgs are the tenant
 boundary, users join orgs through memberships with per-org roles
-(owner/admin/member), and org-owned data is structurally isolated (see below).
-Auth, billing, and write-back are later stages (seams are scaffolded, not
-implemented).
+(owner/admin/member), org-owned data is structurally isolated (see Multi-tenancy),
+and identity is a verified server-side session (see Authentication). Billing and
+write-back are later stages (seams are scaffolded, not implemented).
 
 ## Stack
 
@@ -24,8 +24,10 @@ frontend ──(generated client, OpenAPI)──▶ apiary-backend ──┬─�
 
 - `app/engine_client.py` — the only path to engine data (HTTP/JSON, never SQLite).
 - `app/metrics.py` — product metrics computed here from engine data.
-- `app/tenancy.py` — the org-scoped data layer + the auth SEAM (dev headers now,
-  real sessions in Stage 2).
+- `app/tenancy.py` — the org-scoped data layer; `get_tenant_context` is the one
+  identity seam (now fed by the verified session).
+- `app/auth.py` + `app/routers/auth.py` — session auth (see Authentication).
+- `app/security.py` — argon2 password hashing + opaque-token helpers.
 - `app/deps.py` — maps tenant context onto router shapes (current user, workspace,
   engine client).
 - `app/models.py` — product Postgres schema. No engine data.
@@ -33,10 +35,10 @@ frontend ──(generated client, OpenAPI)──▶ apiary-backend ──┬─�
 ## Multi-tenancy (structural isolation)
 
 Org-owned tables inherit the `OrgScoped` mixin (`org_id` FK + enrollment in the
-tenancy layer). Requests resolve a `TenantContext` (dev stub: `X-Dev-User-Email` /
-`X-Dev-Org-Slug` headers; Stage 2 swaps in session auth at that one seam) and get
-their DB session from `get_org_db`, which binds the session to the acting org.
-Global session listeners then enforce isolation for **every** ORM statement:
+tenancy layer). Requests resolve a `TenantContext` — identity from the verified
+session, active org validated against the user's memberships — and get their DB
+session from `get_org_db`, which binds the session to the acting org. Global
+session listeners then enforce isolation for **every** ORM statement:
 
 - SELECT/UPDATE/DELETE against an `OrgScoped` model is rewritten with
   `WHERE org_id = <bound org>` — an unfiltered `select(Workspace)` still only
@@ -55,6 +57,39 @@ Seeds/admin tooling must opt out explicitly via `tenancy.unscoped_session()`.
 `tests/test_isolation.py` is the acceptance bar: two seeded orgs, acting as org A,
 org B's rows are never visible (`pytest tests/`, needs the local Postgres).
 
+## Authentication
+
+Identity is a **server-side session** in an httpOnly cookie. We chose cookies over
+a localStorage JWT deliberately: for a browser dashboard, httpOnly cookies are
+unreadable by JS (an XSS bug cannot exfiltrate the session) and revocation is a
+single DB update. The cookie holds an opaque random token; only its SHA-256 is
+stored, so a tampered/forged cookie hashes to no row and is rejected — a client
+cannot become another user. Passwords are argon2id (`app/security.py`).
+
+- `POST /api/v1/auth/signup` — email+password. No invite → new org, user is owner.
+  With `invite_token` → joins the invited org at the invited role.
+- `POST /api/v1/auth/login` — sets the session cookie; rate-limited per email.
+- `POST /api/v1/auth/logout` — revokes the session, clears the cookie.
+- `GET /api/v1/auth/me` — current user, memberships, active org.
+- `POST /api/v1/auth/switch-org` — set the active org (membership-gated).
+- `POST /api/v1/auth/invites` — owner/admin invite an email at a role
+  (`require_role(admin)`); accepted at signup or via `/invites/accept`.
+- `POST /api/v1/auth/password-reset/{request,confirm}` — token flow (stub email:
+  the token is returned in the response until a mail provider lands).
+- `POST /api/v1/auth/verify-email/{request,confirm}` — scaffolded; enforcement is
+  off unless `REQUIRE_EMAIL_VERIFICATION=true`.
+
+The identity seam is `tenancy.get_tenant_context`: **only** its identity input
+changed from the old `X-Dev-User-Email` header to `auth.get_current_session`; the
+membership-gating join did not. `tests/test_auth.py` proves the auth surface
+(forged/tampered/expired/revoked session → 401, wrong password → 401, no session
+on a protected route → 401, rate limiting), and `tests/test_api_tenancy.py` re-proves
+every isolation property over real sessions.
+
+Cookies carry the `Secure` flag by default; over plain-http localhost set
+`SESSION_COOKIE_SECURE=false` for the dev server (browsers special-case localhost,
+but the http test client and curl do not).
+
 ## Run (dev)
 
 ```sh
@@ -63,13 +98,14 @@ pip install -e .
 cp .env.example .env          # set DATABASE_URL + ENGINE_EXPORT_URL
 
 alembic upgrade head          # create product tables
-python -m scripts.seed_dev    # one dev org/user/workspace
+python -m scripts.seed_dev    # dev org/user/membership/workspace (+ a password)
 
 # in the engine repo / host, publish engine state:
 #   apiary export             # serves http://127.0.0.1:8787
 
-uvicorn app.main:app --reload --port 8000
+SESSION_COOKIE_SECURE=false uvicorn app.main:app --reload --port 8000
 # docs: http://localhost:8000/docs   api: http://localhost:8000/api/v1
+# log in as the dev user: dev@apiary.dev / devpassword
 ```
 
 Generate the OpenAPI spec for the frontend:
@@ -78,8 +114,9 @@ Generate the OpenAPI spec for the frontend:
 python -m scripts.export_openapi   # -> openapi.json
 ```
 
-## Endpoints (read-only)
+## Endpoints
 
-`GET /api/v1/{health,context,fleet,queue,decisions,attempts,metrics}`
+Auth: `POST /api/v1/auth/{signup,login,logout,switch-org,invites,…}`, `GET /api/v1/auth/me`.
+Dashboard (session-gated): `GET /api/v1/{health,context,fleet,queue,decisions,attempts,metrics}`
 
 No secrets are committed; all config is via env (`.env.example`).

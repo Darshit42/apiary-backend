@@ -3,9 +3,10 @@
 How it works
 ------------
 1. `get_tenant_context` resolves the acting user + current org for a request.
-   This is the ONE auth seam: today it reads dev headers (X-Dev-User-Email /
-   X-Dev-Org-Slug) with config fallbacks; Stage 2 replaces its internals with
-   real session auth. Nothing else changes.
+   This is the ONE auth seam: identity comes from the verified session
+   (app.auth.get_current_session); the org is the session's active org,
+   validated against the user's memberships. Only this input changed in Stage
+   2 (from an unverified header to a real session) — the gate did not.
 2. `get_org_db` yields a Session bound to that org (session.info carries the
    org_id). Routes get org-owned data through this dependency.
 3. Two global Session event listeners make the isolation structural:
@@ -30,15 +31,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, HTTPException
 from sqlalchemy import event, select
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 from sqlalchemy.sql.elements import TextClause
 from sqlalchemy.sql.util import find_tables
 
-from app.config import settings
+from app.auth import get_current_session
 from app.db import SessionLocal, get_db
-from app.models import ROLE_RANK, Membership, Org, OrgScoped, Role, User
+from app.models import ROLE_RANK, AuthSession, Membership, Org, OrgScoped, Role
 
 _ORG_ID_KEY = "tenancy_org_id"
 _ALLOW_UNSCOPED_KEY = "tenancy_allow_unscoped"
@@ -74,36 +75,34 @@ class TenantContext:
 
 
 def get_tenant_context(
-    x_dev_user_email: str | None = Header(default=None),
-    x_dev_org_slug: str | None = Header(default=None),
+    session: AuthSession = Depends(get_current_session),
     db: Session = Depends(get_db),
 ) -> TenantContext:
     """Resolve the acting user and current org.
 
-    DEV STUB: identity comes from headers (fallback: settings.dev_user_email;
-    org falls back to the user's earliest membership). Stage 2 replaces this
-    resolution with verified session auth — same return shape.
+    IDENTITY now comes from the verified session (app.auth.get_current_session)
+    — Stage 2 swapped this ONE input from the old, unverified X-Dev-User-Email
+    header to a real session. The org-gating below is UNCHANGED: the session's
+    active org is validated against the user's memberships via the same join,
+    and absent a valid active org the earliest membership is used. Unlike the
+    old client-supplied header, current_org_id is server-set only through the
+    membership-gated switch-org endpoint, so it is never an injection lever.
     """
-    email = x_dev_user_email or settings.dev_user_email
-    user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
-    if user is None:
-        raise HTTPException(status_code=401, detail=f"unknown user: {email}")
+    user = session.user
 
     q = (
         select(Membership, Org)
         .join(Org, Membership.org_id == Org.id)
         .where(Membership.user_id == user.id)
     )
-    if x_dev_org_slug:
-        row = db.execute(q.where(Org.slug == x_dev_org_slug)).first()
-        if row is None:
-            raise HTTPException(
-                status_code=403, detail=f"user is not a member of org '{x_dev_org_slug}'"
-            )
-    else:
+    row = None
+    if session.current_org_id is not None:
+        # Validate the active org is (still) a membership; else fall back.
+        row = db.execute(q.where(Org.id == session.current_org_id)).first()
+    if row is None:
         row = db.execute(q.order_by(Membership.created_at)).first()
-        if row is None:
-            raise HTTPException(status_code=403, detail="user belongs to no org")
+    if row is None:
+        raise HTTPException(status_code=403, detail="user belongs to no org")
     membership, org = row
     return TenantContext(
         user_id=user.id, user_email=user.email,

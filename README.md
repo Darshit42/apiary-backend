@@ -44,7 +44,12 @@ Global session listeners then enforce isolation for **every** ORM statement:
 - a session with **no** bound org that touches org-owned data raises, so holding
   a raw `get_db` session is not a bypass;
 - new org-owned rows are auto-stamped with the bound org; writing a row carrying
-  another org's id raises.
+  another org's id raises;
+- `text()`/Core SQL naming org-owned tables is refused outright (the layer cannot
+  filter it), bulk INSERTs into org tables are refused (use `session.add`), and
+  bulk UPDATEs may not reassign `org_id`;
+- lazy loads are filtered too — traversing from a non-scoped parent (e.g.
+  `Org.workspaces`) cannot surface another org's rows.
 
 Seeds/admin tooling must opt out explicitly via `tenancy.unscoped_session()`.
 `tests/test_isolation.py` is the acceptance bar: two seeded orgs, acting as org A,

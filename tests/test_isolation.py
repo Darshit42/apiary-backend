@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import insert, select, text, update
 
 from app.db import SessionLocal
-from app.models import Role, Setting, Workspace
+from app.models import Org, Role, Setting, Workspace
 from app.tenancy import (
     CrossOrgWriteError,
+    RawOrgSQLError,
     UnscopedOrgQueryError,
     bind_org,
     require_role,
@@ -85,6 +86,48 @@ def test_new_rows_are_auto_stamped_with_bound_org(two_orgs):
         db.flush()
         assert ws.org_id == two_orgs.a.org.id
         db.rollback()
+
+
+# ------------------------------------------------- known bypass vectors (attacks)
+
+def test_relationship_traversal_from_unscoped_parent_is_filtered(two_orgs):
+    # Org is deliberately not OrgScoped, so a scoped session CAN load org B's
+    # Org row — but lazy-loading its workspaces must yield nothing.
+    with scoped(two_orgs.a.org.id) as db:
+        org_b = db.execute(select(Org).where(Org.id == two_orgs.b.org.id)).scalar_one()
+        assert org_b.workspaces == []
+
+
+def test_text_sql_on_org_tables_is_refused(two_orgs):
+    with scoped(two_orgs.a.org.id) as db:
+        with pytest.raises(RawOrgSQLError):
+            db.execute(text("SELECT * FROM workspaces"))
+    raw = SessionLocal()
+    try:
+        with pytest.raises(RawOrgSQLError):
+            raw.execute(text("SELECT * FROM settings"))
+        raw.execute(text("SELECT 1"))  # non-org SQL stays allowed (health check)
+    finally:
+        raw.close()
+
+
+def test_core_table_select_is_refused(two_orgs):
+    with scoped(two_orgs.a.org.id) as db:
+        with pytest.raises(RawOrgSQLError):
+            db.execute(select(Workspace.__table__.c.name))
+
+
+def test_bulk_insert_statement_is_refused(two_orgs):
+    with scoped(two_orgs.a.org.id) as db:
+        with pytest.raises(CrossOrgWriteError):
+            db.execute(insert(Workspace).values(
+                org_id=two_orgs.b.org.id, name="intruder", slug="intruder"))
+
+
+def test_bulk_update_cannot_move_rows_between_orgs(two_orgs):
+    with scoped(two_orgs.a.org.id) as db:
+        with pytest.raises(CrossOrgWriteError):
+            db.execute(update(Workspace).values(org_id=two_orgs.b.org.id))
 
 
 # ---------------------------------------------------------------- bypass guard

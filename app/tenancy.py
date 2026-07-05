@@ -23,14 +23,18 @@ explicitly via `unscoped_session()`.
 """
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 
 from fastapi import Depends, Header, HTTPException
 from sqlalchemy import event, select
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
+from sqlalchemy.sql.elements import TextClause
+from sqlalchemy.sql.util import find_tables
 
 from app.config import settings
 from app.db import SessionLocal, get_db
@@ -42,6 +46,13 @@ _ALLOW_UNSCOPED_KEY = "tenancy_allow_unscoped"
 
 class UnscopedOrgQueryError(RuntimeError):
     """An org-owned table was queried through a session with no bound org."""
+
+
+class RawOrgSQLError(RuntimeError):
+    """An org-owned table was touched via text()/Core SQL, which the layer
+    cannot filter. Org data must go through ORM entities (or, for seeds/admin
+    tooling, an explicit unscoped_session()).
+    """
 
 
 class CrossOrgWriteError(RuntimeError):
@@ -167,24 +178,95 @@ def _touches_org_scoped(state: ORMExecuteState) -> bool:
     return any(issubclass(m.class_, OrgScoped) for m in state.all_mappers)
 
 
+@lru_cache(maxsize=1)
+def _org_table_names() -> frozenset[str]:
+    from app.db import Base  # deferred: registry fully populated by first use
+
+    return frozenset(
+        m.local_table.name for m in Base.registry.mappers if issubclass(m.class_, OrgScoped)
+    )
+
+
+def _raw_sql_touches_org_tables(statement) -> bool:  # noqa: ANN001
+    """Detect text()/Core statements that reach org-owned tables — the layer
+    cannot rewrite those with the org filter, so they must be refused.
+    """
+    if isinstance(statement, TextClause):
+        # Conservative word-boundary scan. False positives just mean "use the
+        # ORM"; false negatives are impossible for real references, since any
+        # SQL touching a table names it.
+        pattern = r"\b(" + "|".join(re.escape(t) for t in _org_table_names()) + r")\b"
+        return re.search(pattern, statement.text, re.IGNORECASE) is not None
+    try:
+        tables = find_tables(statement, check_columns=True)
+    except Exception:  # noqa: BLE001 — unknown statement shape: fail closed
+        return True
+    return any(t.name in _org_table_names() for t in tables)
+
+
+def _update_sets_org_id(statement) -> bool:  # noqa: ANN001
+    """True if a bulk UPDATE assigns org_id — that would 'donate' rows into
+    another org's view, so it is refused on org-bound sessions.
+    (`_values` is private API; if unreadable, fail closed.)
+    """
+    values = getattr(statement, "_values", None)
+    if values is None:
+        return False
+    try:
+        return any(getattr(col, "name", str(col)) == "org_id" for col in values)
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _refuse_unscoped(session: Session, action: str) -> None:
+    raise UnscopedOrgQueryError(
+        f"org-owned data {action} through a session with no bound org; use the "
+        "get_org_db dependency (or unscoped_session() for seeds/admin tooling)"
+    )
+
+
 @event.listens_for(Session, "do_orm_execute")
 def _enforce_org_scope(state: ORMExecuteState) -> None:
-    if not (state.is_select or state.is_update or state.is_delete):
+    info = state.session.info
+    if info.get(_ALLOW_UNSCOPED_KEY):
         return
+    org_id = info.get(_ORG_ID_KEY)
+
     if not _touches_org_scoped(state):
+        # No ORM mapper involved — but text()/Core SQL can still name org
+        # tables, and the layer cannot filter those. Refuse on ANY session
+        # that hasn't opted out: scoped sessions must use ORM entities, and
+        # raw sessions must not see org data at all.
+        if _raw_sql_touches_org_tables(state.statement):
+            raise RawOrgSQLError(
+                "org-owned tables reached via text()/Core SQL, which the tenancy "
+                "layer cannot filter; query them as ORM entities through get_org_db "
+                "(or use unscoped_session() for seeds/admin tooling)"
+            )
         return
-    org_id = state.session.info.get(_ORG_ID_KEY)
+
     if org_id is None:
-        if state.session.info.get(_ALLOW_UNSCOPED_KEY):
-            return
-        raise UnscopedOrgQueryError(
-            "org-owned data queried through a session with no bound org; use the "
-            "get_org_db dependency (or unscoped_session() for seeds/admin tooling)"
+        _refuse_unscoped(state.session, "queried")
+
+    if state.is_insert:
+        # Bulk INSERT statements skip the flush guard's stamping/checks;
+        # org-owned rows must be created via session.add() so before_flush
+        # can stamp and verify the org.
+        raise CrossOrgWriteError(
+            "bulk INSERT into an org-owned table; create rows with session.add() "
+            "so the tenancy layer can stamp and verify org_id"
         )
-    if state.is_select and (state.is_column_load or state.is_relationship_load):
-        # Loads of attributes/relationships of rows this session already
-        # legitimately holds; top-level criteria has already gated the rows.
+    if state.is_update and _update_sets_org_id(state.statement):
+        raise CrossOrgWriteError(
+            "bulk UPDATE assigning org_id on an org-bound session; rows cannot "
+            "be moved between orgs through the scoped layer"
+        )
+    if state.is_select and state.is_column_load:
+        # Attribute refresh of a row this session already legitimately loaded
+        # (scoped criteria gated it on the way in).
         return
+    # NOTE: relationship loads are NOT skipped — a non-scoped parent (e.g. Org)
+    # can lazy-load org-owned children, so the filter must apply there too.
     state.statement = state.statement.options(
         with_loader_criteria(OrgScoped, lambda cls: cls.org_id == org_id, include_aliases=True)
     )

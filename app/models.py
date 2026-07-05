@@ -15,7 +15,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum as SAEnum, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import DateTime, Enum as SAEnum, ForeignKey, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
@@ -121,12 +121,24 @@ class Workspace(OrgScoped, Base):
     # "use the service default ENGINE_EXPORT_URL". SEAM (Stage 3): per-org
     # engine config attaches to the workspace via this org anchor.
     engine_export_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Stage 4a: the connected GitHub repo ("owner/name"), the credential used to
+    # reach it, and the assigned preset fleet. All per-org (workspace is scoped).
+    repo_slug: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    credential_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("credentials.id", ondelete="SET NULL", use_alter=True,
+                   name="fk_workspace_credential"),
+        nullable=True,
+    )
+    assigned_fleet_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("preset_fleets.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (UniqueConstraint("org_id", "slug", name="uq_workspace_org_slug"),)
 
     org: Mapped[Org] = relationship(back_populates="workspaces")
     settings: Mapped[list["Setting"]] = relationship(back_populates="workspace")
+    assigned_fleet: Mapped["PresetFleet | None"] = relationship()
 
 
 class Setting(OrgScoped, Base):
@@ -147,6 +159,44 @@ class Setting(OrgScoped, Base):
     __table_args__ = (UniqueConstraint("workspace_id", "key", name="uq_setting_workspace_key"),)
 
     workspace: Mapped[Workspace] = relationship(back_populates="settings")
+
+
+class PresetFleet(Base):
+    """Our catalog of preset fleet configurations (named, designed by us). GLOBAL
+    and read-only — NOT org-owned; every org picks from the same list. The engine
+    consumes `config` in Stage 3; here it is just the assignable definition.
+    """
+
+    __tablename__ = "preset_fleets"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    key: Mapped[str] = mapped_column(String(50), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(String(500))
+    tier: Mapped[str] = mapped_column(String(30))  # e.g. starter / standard / max
+    config: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Credential(OrgScoped, Base):
+    """A stored GitHub credential for a workspace, org/workspace-scoped. The token
+    is encrypted at rest (`ciphertext`, app-level Fernet); the plaintext is never
+    stored, returned, or logged. `provider_type` distinguishes 'pat' from a future
+    'github_app' so the App seam can swap in without schema change.
+    """
+
+    __tablename__ = "credentials"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), unique=True
+    )
+    provider_type: Mapped[str] = mapped_column(String(20), default="pat")
+    ciphertext: Mapped[str] = mapped_column(Text)          # Fernet-encrypted token
+    last4: Mapped[str] = mapped_column(String(4))          # for masked display
+    github_login: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 # ---------------------------------------------------------------------------

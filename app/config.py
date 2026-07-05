@@ -40,6 +40,16 @@ class Settings(BaseSettings):
     # can still log in (the flag/columns exist for when a mail provider lands).
     require_email_verification: bool = False
 
+    # --- Credentials / GitHub (Stage 4a) ---
+    # Fernet key for encrypting stored PATs at rest. MUST be set from the
+    # environment in production (CREDENTIAL_ENCRYPTION_KEY). The committed value
+    # below is a DEV-ONLY fallback so local/test works out of the box; it is not
+    # a secret and must never be used in a real deployment.
+    credential_encryption_key: str = "sxkI6pLZDlKDGz94BPpEBqLVGUnPP4H9vTaK3ueix6I="
+    # GitHub REST base (override to point validation at a stub in tests).
+    github_api_url: str = "https://api.github.com"
+    github_timeout_seconds: float = 8.0
+
     # A periodic engine cycle older than this (seconds) is considered stale ->
     # "the loop has stalled" (the thing you most need to see on an unattended run).
     cycle_stale_seconds: int = 600

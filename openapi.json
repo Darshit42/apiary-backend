@@ -2,10 +2,616 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Apiary Product API",
-    "description": "Read-only dashboard API. Owns product Postgres; reads engine state over the read-only export interface. Auth, multi-tenant, and write-back are later stages.",
-    "version": "0.1.0"
+    "description": "Dashboard API with session auth + multi-tenant orgs. Owns product Postgres; reads engine state over the read-only export interface. Write-back is a later stage.",
+    "version": "0.2.0"
   },
   "paths": {
+    "/api/v1/auth/signup": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Signup",
+        "operationId": "signup_api_v1_auth_signup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Login",
+        "operationId": "login_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Logout",
+        "operationId": "logout_api_v1_auth_logout_post",
+        "parameters": [
+          {
+            "name": "apiary_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apiary Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Logout Api V1 Auth Logout Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Me",
+        "operationId": "me_api_v1_auth_me_get",
+        "parameters": [
+          {
+            "name": "apiary_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apiary Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/switch-org": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Switch Org",
+        "operationId": "switch_org_api_v1_auth_switch_org_post",
+        "parameters": [
+          {
+            "name": "apiary_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apiary Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchOrgIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/invites": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Create Invite",
+        "operationId": "create_invite_api_v1_auth_invites_post",
+        "parameters": [
+          {
+            "name": "apiary_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apiary Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "List Invites",
+        "operationId": "list_invites_api_v1_auth_invites_get",
+        "parameters": [
+          {
+            "name": "apiary_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apiary Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InviteOut"
+                  },
+                  "title": "Response List Invites Api V1 Auth Invites Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/invites/accept": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Accept Invite",
+        "operationId": "accept_invite_api_v1_auth_invites_accept_post",
+        "parameters": [
+          {
+            "name": "apiary_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apiary Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInviteIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password-reset/request": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Reset Request",
+        "operationId": "reset_request_api_v1_auth_password_reset_request_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetRequestIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Reset Request Api V1 Auth Password Reset Request Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password-reset/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Reset Confirm",
+        "operationId": "reset_confirm_api_v1_auth_password_reset_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetConfirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Reset Confirm Api V1 Auth Password Reset Confirm Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/verify-email/request": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Verify Email Request",
+        "operationId": "verify_email_request_api_v1_auth_verify_email_request_post",
+        "parameters": [
+          {
+            "name": "apiary_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apiary Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Verify Email Request Api V1 Auth Verify Email Request Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/verify-email/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Verify Email Confirm",
+        "operationId": "verify_email_confirm_api_v1_auth_verify_email_confirm_post",
+        "parameters": [
+          {
+            "name": "apiary_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apiary Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInviteIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -15,8 +621,8 @@
         "operationId": "health_api_v1_health_get",
         "parameters": [
           {
-            "name": "x-dev-user-email",
-            "in": "header",
+            "name": "apiary_session",
+            "in": "cookie",
             "required": false,
             "schema": {
               "anyOf": [
@@ -27,23 +633,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Dev-User-Email"
-            }
-          },
-          {
-            "name": "x-dev-org-slug",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-Org-Slug"
+              "title": "Apiary Session"
             }
           }
         ],
@@ -80,8 +670,8 @@
         "operationId": "context_api_v1_context_get",
         "parameters": [
           {
-            "name": "x-dev-user-email",
-            "in": "header",
+            "name": "apiary_session",
+            "in": "cookie",
             "required": false,
             "schema": {
               "anyOf": [
@@ -92,23 +682,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Dev-User-Email"
-            }
-          },
-          {
-            "name": "x-dev-org-slug",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-Org-Slug"
+              "title": "Apiary Session"
             }
           }
         ],
@@ -145,8 +719,8 @@
         "operationId": "fleet_api_v1_fleet_get",
         "parameters": [
           {
-            "name": "x-dev-user-email",
-            "in": "header",
+            "name": "apiary_session",
+            "in": "cookie",
             "required": false,
             "schema": {
               "anyOf": [
@@ -157,23 +731,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Dev-User-Email"
-            }
-          },
-          {
-            "name": "x-dev-org-slug",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-Org-Slug"
+              "title": "Apiary Session"
             }
           }
         ],
@@ -214,8 +772,8 @@
         "operationId": "queue_api_v1_queue_get",
         "parameters": [
           {
-            "name": "x-dev-user-email",
-            "in": "header",
+            "name": "apiary_session",
+            "in": "cookie",
             "required": false,
             "schema": {
               "anyOf": [
@@ -226,23 +784,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Dev-User-Email"
-            }
-          },
-          {
-            "name": "x-dev-org-slug",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-Org-Slug"
+              "title": "Apiary Session"
             }
           }
         ],
@@ -283,8 +825,8 @@
         "operationId": "decisions_api_v1_decisions_get",
         "parameters": [
           {
-            "name": "x-dev-user-email",
-            "in": "header",
+            "name": "apiary_session",
+            "in": "cookie",
             "required": false,
             "schema": {
               "anyOf": [
@@ -295,23 +837,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Dev-User-Email"
-            }
-          },
-          {
-            "name": "x-dev-org-slug",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-Org-Slug"
+              "title": "Apiary Session"
             }
           }
         ],
@@ -352,8 +878,8 @@
         "operationId": "attempts_api_v1_attempts_get",
         "parameters": [
           {
-            "name": "x-dev-user-email",
-            "in": "header",
+            "name": "apiary_session",
+            "in": "cookie",
             "required": false,
             "schema": {
               "anyOf": [
@@ -364,23 +890,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Dev-User-Email"
-            }
-          },
-          {
-            "name": "x-dev-org-slug",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-Org-Slug"
+              "title": "Apiary Session"
             }
           }
         ],
@@ -421,8 +931,8 @@
         "operationId": "metrics_api_v1_metrics_get",
         "parameters": [
           {
-            "name": "x-dev-user-email",
-            "in": "header",
+            "name": "apiary_session",
+            "in": "cookie",
             "required": false,
             "schema": {
               "anyOf": [
@@ -433,23 +943,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Dev-User-Email"
-            }
-          },
-          {
-            "name": "x-dev-org-slug",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-Org-Slug"
+              "title": "Apiary Session"
             }
           }
         ],
@@ -486,8 +980,8 @@
         "operationId": "events_api_v1_events_get",
         "parameters": [
           {
-            "name": "x-dev-user-email",
-            "in": "header",
+            "name": "apiary_session",
+            "in": "cookie",
             "required": false,
             "schema": {
               "anyOf": [
@@ -498,23 +992,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Dev-User-Email"
-            }
-          },
-          {
-            "name": "x-dev-org-slug",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-Org-Slug"
+              "title": "Apiary Session"
             }
           }
         ],
@@ -555,8 +1033,8 @@
         "operationId": "fleet_health_endpoint_api_v1_fleet_health_get",
         "parameters": [
           {
-            "name": "x-dev-user-email",
-            "in": "header",
+            "name": "apiary_session",
+            "in": "cookie",
             "required": false,
             "schema": {
               "anyOf": [
@@ -567,23 +1045,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Dev-User-Email"
-            }
-          },
-          {
-            "name": "x-dev-org-slug",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-Org-Slug"
+              "title": "Apiary Session"
             }
           }
         ],
@@ -620,8 +1082,8 @@
         "operationId": "run_health_endpoint_api_v1_run_health_get",
         "parameters": [
           {
-            "name": "x-dev-user-email",
-            "in": "header",
+            "name": "apiary_session",
+            "in": "cookie",
             "required": false,
             "schema": {
               "anyOf": [
@@ -632,23 +1094,7 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Dev-User-Email"
-            }
-          },
-          {
-            "name": "x-dev-org-slug",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-Org-Slug"
+              "title": "Apiary Session"
             }
           }
         ],
@@ -702,6 +1148,19 @@
   },
   "components": {
     "schemas": {
+      "AcceptInviteIn": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "AcceptInviteIn"
+      },
       "Agent": {
         "properties": {
           "agent_id": {
@@ -1267,6 +1726,155 @@
         ],
         "title": "Health"
       },
+      "InviteIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "default": "member"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "InviteIn"
+      },
+      "InviteOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "accepted": {
+            "type": "boolean",
+            "title": "Accepted"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "role",
+          "accepted"
+        ],
+        "title": "InviteOut"
+      },
+      "LoginIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "LoginIn"
+      },
+      "MeOut": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "email_verified": {
+            "type": "boolean",
+            "title": "Email Verified"
+          },
+          "current_org_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Org Id"
+          },
+          "memberships": {
+            "items": {
+              "$ref": "#/components/schemas/MembershipOut"
+            },
+            "type": "array",
+            "title": "Memberships"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "email",
+          "email_verified",
+          "current_org_id",
+          "memberships"
+        ],
+        "title": "MeOut"
+      },
+      "MembershipOut": {
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "title": "Org Id"
+          },
+          "org_slug": {
+            "type": "string",
+            "title": "Org Slug"
+          },
+          "org_name": {
+            "type": "string",
+            "title": "Org Name"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          }
+        },
+        "type": "object",
+        "required": [
+          "org_id",
+          "org_slug",
+          "org_name",
+          "role"
+        ],
+        "title": "MembershipOut"
+      },
       "Metrics": {
         "properties": {
           "resolved_zero_touch": {
@@ -1538,6 +2146,50 @@
         ],
         "title": "RateHealth"
       },
+      "ResetConfirmIn": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 8,
+            "title": "New Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "new_password"
+        ],
+        "title": "ResetConfirmIn"
+      },
+      "ResetRequestIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "ResetRequestIn"
+      },
+      "Role": {
+        "type": "string",
+        "enum": [
+          "owner",
+          "admin",
+          "member"
+        ],
+        "title": "Role",
+        "description": "Per-org role, carried on the membership (a user may be owner of one org\nand member of another).\n\nowner: full control incl. billing + delete org (billing enforced later)\nadmin: manage workspaces/repos, approve PRs, invite members\nmember: read-only dashboard access"
+      },
       "RunHealth": {
         "properties": {
           "fail_to_start": {
@@ -1569,6 +2221,74 @@
           "ok"
         ],
         "title": "RunHealth"
+      },
+      "SignupIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 8,
+            "title": "Password"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "org_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Org Name"
+          },
+          "invite_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "SignupIn"
+      },
+      "SwitchOrgIn": {
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Org Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "org_id"
+        ],
+        "title": "SwitchOrgIn"
       },
       "ValidationError": {
         "properties": {

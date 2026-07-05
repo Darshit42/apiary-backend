@@ -35,20 +35,26 @@ def _headers(token: str) -> dict[str, str]:
     }
 
 
-def verify_pat(token: str, repo_slug: str) -> RepoAccess:
+def verify_pat(token: str, repo_slug: str, *, client: httpx.Client | None = None) -> RepoAccess:
     """Confirm `token` can read+write `repo_slug` ("owner/name"). Raise
-    GitHubValidationError with an actionable message otherwise.
+    GitHubValidationError with an actionable message otherwise. `client` is an
+    injection point for tests; callers use the default.
     """
     if "/" not in repo_slug or repo_slug.count("/") != 1 or not all(repo_slug.split("/")):
         raise GitHubValidationError("repo must be in 'owner/name' form")
 
     base = settings.github_api_url.rstrip("/")
+    owns_client = client is None
+    if owns_client:
+        client = httpx.Client(timeout=settings.github_timeout_seconds)
     try:
-        with httpx.Client(timeout=settings.github_timeout_seconds) as client:
-            resp = client.get(f"{base}/repos/{repo_slug}", headers=_headers(token))
-            who = client.get(f"{base}/user", headers=_headers(token))
+        resp = client.get(f"{base}/repos/{repo_slug}", headers=_headers(token))
+        who = client.get(f"{base}/user", headers=_headers(token))
     except httpx.HTTPError as exc:
         raise GitHubValidationError(f"could not reach GitHub: {exc}") from exc
+    finally:
+        if owns_client:
+            client.close()
 
     if resp.status_code == 401:
         raise GitHubValidationError("token is invalid or expired")

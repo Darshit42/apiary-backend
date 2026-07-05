@@ -8,10 +8,20 @@ import uuid
 from dataclasses import dataclass
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
+from app import crypto
 from app.config import settings
-from app.models import Membership, Org, Role, Setting, User, Workspace
+from app.models import (
+    Credential,
+    Membership,
+    Org,
+    PresetFleet,
+    Role,
+    Setting,
+    User,
+    Workspace,
+)
 from app.security import hash_password
 from app.tenancy import unscoped_session
 
@@ -29,6 +39,9 @@ class OrgFixture:
     owner: User
     workspace: Workspace
     setting: Setting
+    credential: Credential
+    pat_plaintext: str
+    repo_slug: str
 
 
 @dataclass
@@ -54,7 +67,22 @@ def _mk_org(db, tag: str, suffix: str) -> OrgFixture:
                       value={"belongs_to": tag})
     db.add(setting)
     db.flush()
-    return OrgFixture(org=org, owner=owner, workspace=ws, setting=setting)
+
+    # A connected repo + encrypted credential + assigned fleet, so cross-org
+    # tests can prove one org never sees another's repo/credential/fleet.
+    pat = f"github_pat_{tag}_{suffix}_secret"
+    cred = Credential(org_id=org.id, workspace_id=ws.id, provider_type="pat",
+                      ciphertext=crypto.encrypt(pat), last4=pat[-4:], github_login=f"{tag}-bot")
+    db.add(cred)
+    db.flush()
+    repo_slug = f"{tag}/repo"
+    ws.repo_slug = repo_slug
+    ws.credential_id = cred.id
+    fleet = db.execute(select(PresetFleet).where(PresetFleet.key == "standard")).scalar_one()
+    ws.assigned_fleet_id = fleet.id
+    db.flush()
+    return OrgFixture(org=org, owner=owner, workspace=ws, setting=setting,
+                      credential=cred, pat_plaintext=pat, repo_slug=repo_slug)
 
 
 @pytest.fixture()

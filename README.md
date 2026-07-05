@@ -57,6 +57,28 @@ Seeds/admin tooling must opt out explicitly via `tenancy.unscoped_session()`.
 `tests/test_isolation.py` is the acceptance bar: two seeded orgs, acting as org A,
 org B's rows are never visible (`pytest tests/`, needs the local Postgres).
 
+## Repos, fleets & credentials (Stage 4a)
+
+An org connects a GitHub repo to a workspace and assigns one of our **preset
+fleets** (a global read-only catalog, `preset_fleets`, seeded by migration 0004):
+
+- `GET /api/v1/workspaces` / `GET /api/v1/workspaces/{id}` — the org's workspaces
+  with repo + masked credential + assigned fleet (org-scoped; another org's id 404s).
+- `GET /api/v1/fleets` — the preset catalog.
+- `POST /api/v1/workspaces/{id}/connect-repo` — owner/admin only. Validates the PAT
+  against GitHub (repo readable **and** write access) *before* storing; rejects
+  invalid/under-scoped tokens (422) so no bad credential is persisted.
+- `POST /api/v1/workspaces/{id}/assign-fleet` — owner/admin only.
+
+**Credential security.** The PAT is encrypted at rest with Fernet (`app/crypto.py`,
+key from `CREDENTIAL_ENCRYPTION_KEY`), stored in the org/workspace-scoped
+`credentials` table, decrypted only in memory when calling GitHub, and never
+returned or logged — the API shows only `connected` / last-4 / login. The
+**credential-provider seam** (`app/credentials.py`) hides PAT-vs-App behind
+`get_token()`, so a Stage 4b GitHub App token drops in without changing callers.
+`tests/test_stage4a.py` proves cross-org isolation of repos/credentials/fleets,
+that the raw token is in no DB column or response, and role enforcement.
+
 ## Authentication
 
 Identity is a **server-side session** in an httpOnly cookie. We chose cookies over
@@ -117,6 +139,7 @@ python -m scripts.export_openapi   # -> openapi.json
 ## Endpoints
 
 Auth: `POST /api/v1/auth/{signup,login,logout,switch-org,invites,…}`, `GET /api/v1/auth/me`.
+Product (session-gated): `GET /api/v1/{workspaces,fleets}`, `POST …/connect-repo`, `POST …/assign-fleet`.
 Dashboard (session-gated): `GET /api/v1/{health,context,fleet,queue,decisions,attempts,metrics}`
 
 No secrets are committed; all config is via env (`.env.example`).

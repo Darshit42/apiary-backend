@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.models import Membership, Org, Role, User, Workspace
+from app.security import hash_password
 from app.tenancy import unscoped_session
 
 
@@ -27,9 +28,15 @@ def main() -> None:
             select(User).where(User.email == settings.dev_user_email)
         ).scalar_one_or_none()
         if user is None:
-            user = User(email=settings.dev_user_email, name="Dev User")
+            user = User(email=settings.dev_user_email, name="Dev User",
+                        password_hash=hash_password(settings.dev_user_password),
+                        email_verified=True)
             db.add(user)
             db.flush()
+        elif user.password_hash is None:
+            # Backfill a password for the pre-auth dev user so you can log in.
+            user.password_hash = hash_password(settings.dev_user_password)
+            user.email_verified = True
         if not db.execute(
             select(Membership).where(Membership.user_id == user.id,
                                      Membership.org_id == org.id)

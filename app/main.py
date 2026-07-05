@@ -10,26 +10,30 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import api
+from app.routers import api, auth
 
 app = FastAPI(
     title="Apiary Product API",
-    version="0.1.0",
+    version="0.2.0",
     description=(
-        "Read-only dashboard API. Owns product Postgres; reads engine state over "
-        "the read-only export interface. Auth, multi-tenant, and write-back are "
-        "later stages."
+        "Dashboard API with session auth + multi-tenant orgs. Owns product "
+        "Postgres; reads engine state over the read-only export interface. "
+        "Write-back is a later stage."
     ),
 )
 
 # The frontend (Vite dev server) is the only browser origin in this build.
+# Credentials must be allowed so the httpOnly session cookie is sent; that
+# requires an explicit origin (never "*") per the CORS spec.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
-    allow_methods=["GET"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
 app.include_router(api.router)
 
 

@@ -10,8 +10,17 @@ from dataclasses import dataclass
 import pytest
 from sqlalchemy import delete
 
+from app.config import settings
 from app.models import Membership, Org, Role, Setting, User, Workspace
+from app.security import hash_password
 from app.tenancy import unscoped_session
+
+# The test client speaks http, so Secure cookies would not be echoed back.
+# Disable the Secure flag for tests only (production keeps it on).
+settings.session_cookie_secure = False
+
+# Shared password for fixture users so API tests can log them in for real.
+TEST_PASSWORD = "correct horse battery staple"
 
 
 @dataclass
@@ -33,7 +42,8 @@ def _mk_org(db, tag: str, suffix: str) -> OrgFixture:
     org = Org(name=f"{tag} Inc", slug=f"{tag}-{suffix}")
     db.add(org)
     db.flush()
-    owner = User(email=f"owner@{tag}-{suffix}.test", name=f"{tag} owner")
+    owner = User(email=f"owner@{tag}-{suffix}.example.com", name=f"{tag} owner",
+                 password_hash=hash_password(TEST_PASSWORD), email_verified=True)
     db.add(owner)
     db.flush()
     db.add(Membership(user_id=owner.id, org_id=org.id, role=Role.owner))
@@ -53,7 +63,8 @@ def two_orgs():
     with unscoped_session() as db:
         a = _mk_org(db, "acme", suffix)
         b = _mk_org(db, "globex", suffix)
-        dual = User(email=f"dual@{suffix}.test", name="Dual User")
+        dual = User(email=f"dual@{suffix}.example.com", name="Dual User",
+                    password_hash=hash_password(TEST_PASSWORD), email_verified=True)
         db.add(dual)
         db.flush()
         db.add(Membership(user_id=dual.id, org_id=a.org.id, role=Role.admin))
@@ -64,7 +75,33 @@ def two_orgs():
         db.expunge_all()
     yield fixture
     with unscoped_session() as db:
-        # Orgs cascade to memberships/workspaces/settings; users are global.
+        # Orgs cascade to memberships/workspaces/settings/invites; users global.
         db.execute(delete(Org).where(Org.id.in_([a.org.id, b.org.id])))
         db.execute(delete(User).where(User.id.in_([a.owner.id, b.owner.id, dual.id])))
         db.commit()
+
+
+@pytest.fixture()
+def login():
+    """Return a factory that logs a fixture user in via the real /login endpoint
+    and hands back a TestClient carrying the resulting session cookie — the
+    tests establish identity by authenticating, not by trusting a header.
+    """
+    from fastapi.testclient import TestClient
+
+    from app import ratelimit
+    from app.main import app
+
+    ratelimit.clear()
+    clients: list[TestClient] = []
+
+    def _login(email: str, password: str = TEST_PASSWORD) -> TestClient:
+        c = TestClient(app)
+        r = c.post("/api/v1/auth/login", json={"email": email, "password": password})
+        assert r.status_code == 200, f"login failed: {r.status_code} {r.text}"
+        clients.append(c)
+        return c
+
+    yield _login
+    for c in clients:
+        c.close()

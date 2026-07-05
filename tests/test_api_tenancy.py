@@ -1,6 +1,8 @@
-"""API-level tenancy: the dev-header stub resolves user+org, and the routers'
-workspace resolution (through the org-scoped session) only ever surfaces the
-acting org's workspace.
+"""API-level tenancy, now over REAL sessions (Stage 2). Identity is established
+by logging in through /api/v1/auth/login; the session cookie carries it. Every
+org-gating property proven under the dev-header stub must still hold: a client
+cannot forge the acting org through any request channel, and cannot switch to
+an org it is not a member of.
 """
 from __future__ import annotations
 
@@ -8,101 +10,89 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-client = TestClient(app)
 CTX = "/api/v1/context"
+SWITCH = "/api/v1/auth/switch-org"
+
+anon = TestClient(app)  # no session
 
 
-def test_context_scopes_workspace_to_acting_org(two_orgs):
-    r = client.get(CTX, headers={
-        "X-Dev-User-Email": two_orgs.both_orgs_user.email,
-        "X-Dev-Org-Slug": two_orgs.a.org.slug,
-    })
-    assert r.status_code == 200
-    body = r.json()
+def test_unauthenticated_context_is_401(two_orgs):
+    assert TestClient(app).get(CTX).status_code == 401
+
+
+def test_context_scopes_workspace_to_acting_org(two_orgs, login):
+    c = login(two_orgs.a.owner.email)
+    body = c.get(CTX).json()
     assert body["org_slug"] == two_orgs.a.org.slug
     assert body["workspace_id"] == str(two_orgs.a.workspace.id)
+    assert body["role"] == "owner"
+
+
+def test_dual_user_defaults_to_first_org(two_orgs, login):
+    c = login(two_orgs.both_orgs_user.email)
+    body = c.get(CTX).json()
+    # earliest membership is org A (admin)
+    assert body["org_slug"] == two_orgs.a.org.slug
     assert body["role"] == "admin"
 
 
-def test_same_user_switching_org_switches_workspace(two_orgs):
-    r = client.get(CTX, headers={
-        "X-Dev-User-Email": two_orgs.both_orgs_user.email,
-        "X-Dev-Org-Slug": two_orgs.b.org.slug,
-    })
+def test_switch_to_member_org_reschopes(two_orgs, login):
+    c = login(two_orgs.both_orgs_user.email)
+    r = c.post(SWITCH, json={"org_id": str(two_orgs.b.org.id)})
     assert r.status_code == 200
-    body = r.json()
+    body = c.get(CTX).json()
+    assert body["org_slug"] == two_orgs.b.org.slug
     assert body["workspace_id"] == str(two_orgs.b.workspace.id)
-    assert body["workspace_id"] != str(two_orgs.a.workspace.id)
     assert body["role"] == "member"
 
 
-def test_non_member_is_forbidden_from_org(two_orgs):
-    r = client.get(CTX, headers={
-        "X-Dev-User-Email": two_orgs.a.owner.email,  # only belongs to org A
-        "X-Dev-Org-Slug": two_orgs.b.org.slug,
-    })
+def test_switch_to_non_member_org_is_forbidden(two_orgs, login):
+    # owner belongs to org A only; cannot switch into org B.
+    c = login(two_orgs.a.owner.email)
+    r = c.post(SWITCH, json={"org_id": str(two_orgs.b.org.id)})
     assert r.status_code == 403
-
-
-def test_unknown_user_is_unauthorized(two_orgs):
-    r = client.get(CTX, headers={"X-Dev-User-Email": "nobody@nowhere.test"})
-    assert r.status_code == 401
+    # and the active org is unchanged
+    assert c.get(CTX).json()["org_slug"] == two_orgs.a.org.slug
 
 
 # --------------------------- attacks: forge the acting org via the request ----
-# The acting org is resolved from the membership-gated header ONLY. Any org id a
-# client injects through some OTHER channel (query, body, rogue header) must be
-# ignored — the session stays pinned to the user's own org, so it cannot be a
-# lever to reach another tenant's rows.
+# With sessions the acting org lives in the session (server-side). A client
+# injecting an org id through query/body/header must be ignored entirely.
 
-def _own_org_owner_headers(two_orgs):
-    # owner belongs to org A only.
-    return {"X-Dev-User-Email": two_orgs.a.owner.email}
-
-
-def test_query_param_org_id_is_ignored(two_orgs):
-    r = client.get(f"{CTX}?org_id={two_orgs.b.org.id}", headers=_own_org_owner_headers(two_orgs))
+def test_query_param_org_id_is_ignored(two_orgs, login):
+    c = login(two_orgs.a.owner.email)
+    r = c.get(f"{CTX}?org_id={two_orgs.b.org.id}")
     assert r.status_code == 200
-    assert r.json()["org_id"] == str(two_orgs.a.org.id)  # still A, not the injected B
+    assert r.json()["org_id"] == str(two_orgs.a.org.id)
 
 
-def test_query_param_workspace_id_cannot_select_foreign_workspace(two_orgs):
-    r = client.get(f"{CTX}?workspace_id={two_orgs.b.workspace.id}",
-                   headers=_own_org_owner_headers(two_orgs))
-    assert r.status_code == 200
+def test_query_param_workspace_id_cannot_select_foreign_workspace(two_orgs, login):
+    c = login(two_orgs.a.owner.email)
+    r = c.get(f"{CTX}?workspace_id={two_orgs.b.workspace.id}")
     assert r.json()["workspace_id"] != str(two_orgs.b.workspace.id)
 
 
-def test_body_org_id_is_ignored(two_orgs):
-    # /context is a GET; a body must not influence org resolution regardless.
-    r = client.request("GET", CTX, headers=_own_org_owner_headers(two_orgs),
-                       json={"org_id": str(two_orgs.b.org.id)})
+def test_body_org_id_is_ignored(two_orgs, login):
+    c = login(two_orgs.a.owner.email)
+    r = c.request("GET", CTX, json={"org_id": str(two_orgs.b.org.id)})
     assert r.status_code == 200
     assert r.json()["org_id"] == str(two_orgs.a.org.id)
 
 
-def test_rogue_org_headers_are_ignored(two_orgs):
-    r = client.get(CTX, headers={
-        **_own_org_owner_headers(two_orgs),
+def test_rogue_org_headers_are_ignored(two_orgs, login):
+    c = login(two_orgs.a.owner.email)
+    r = c.get(CTX, headers={
         "X-Org-Id": str(two_orgs.b.org.id),
         "Org-Id": str(two_orgs.b.org.id),
         "X-Tenant": two_orgs.b.org.slug,
+        "X-Dev-User-Email": two_orgs.b.owner.email,   # the retired stub header
+        "X-Dev-Org-Slug": two_orgs.b.org.slug,
     })
     assert r.status_code == 200
-    assert r.json()["org_id"] == str(two_orgs.a.org.id)
+    assert r.json()["org_id"] == str(two_orgs.a.org.id)  # session wins, headers ignored
 
 
-def test_nonexistent_org_slug_is_forbidden(two_orgs):
-    r = client.get(CTX, headers={**_own_org_owner_headers(two_orgs),
-                                 "X-Dev-Org-Slug": "does-not-exist"})
-    assert r.status_code == 403
-
-
-def test_switch_to_member_org_is_allowed(two_orgs):
-    # Positive control: the gate is membership, not blanket denial. The dual-org
-    # user CAN switch to B (they are a member) and gets re-scoped there.
-    r = client.get(CTX, headers={"X-Dev-User-Email": two_orgs.both_orgs_user.email,
-                                 "X-Dev-Org-Slug": two_orgs.b.org.slug})
-    assert r.status_code == 200
-    assert r.json()["org_slug"] == two_orgs.b.org.slug
-    assert r.json()["role"] == "member"
+def test_retired_dev_header_grants_nothing(two_orgs):
+    # The old stub header must no longer authenticate anyone.
+    r = TestClient(app).get(CTX, headers={"X-Dev-User-Email": two_orgs.a.owner.email})
+    assert r.status_code == 401

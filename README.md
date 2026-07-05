@@ -5,8 +5,11 @@ Reads engine state **only** over the engine's read-only export interface — it 
 opens the engine's SQLite. Frontend talks only to this service via the generated
 OpenAPI client.
 
-Read-only dashboard slice. Auth, multi-tenant orgs, and write-back are later stages
-(seams are scaffolded, not implemented).
+Read-only dashboard slice on a **multi-tenant foundation**: orgs are the tenant
+boundary, users join orgs through memberships with per-org roles
+(owner/admin/member), and org-owned data is structurally isolated (see below).
+Auth, billing, and write-back are later stages (seams are scaffolded, not
+implemented).
 
 ## Stack
 
@@ -21,8 +24,31 @@ frontend ──(generated client, OpenAPI)──▶ apiary-backend ──┬─�
 
 - `app/engine_client.py` — the only path to engine data (HTTP/JSON, never SQLite).
 - `app/metrics.py` — product metrics computed here from engine data.
-- `app/deps.py` — auth + workspace SEAMS (stub dev user; first workspace, else default).
+- `app/tenancy.py` — the org-scoped data layer + the auth SEAM (dev headers now,
+  real sessions in Stage 2).
+- `app/deps.py` — maps tenant context onto router shapes (current user, workspace,
+  engine client).
 - `app/models.py` — product Postgres schema. No engine data.
+
+## Multi-tenancy (structural isolation)
+
+Org-owned tables inherit the `OrgScoped` mixin (`org_id` FK + enrollment in the
+tenancy layer). Requests resolve a `TenantContext` (dev stub: `X-Dev-User-Email` /
+`X-Dev-Org-Slug` headers; Stage 2 swaps in session auth at that one seam) and get
+their DB session from `get_org_db`, which binds the session to the acting org.
+Global session listeners then enforce isolation for **every** ORM statement:
+
+- SELECT/UPDATE/DELETE against an `OrgScoped` model is rewritten with
+  `WHERE org_id = <bound org>` — an unfiltered `select(Workspace)` still only
+  returns the acting org's rows;
+- a session with **no** bound org that touches org-owned data raises, so holding
+  a raw `get_db` session is not a bypass;
+- new org-owned rows are auto-stamped with the bound org; writing a row carrying
+  another org's id raises.
+
+Seeds/admin tooling must opt out explicitly via `tenancy.unscoped_session()`.
+`tests/test_isolation.py` is the acceptance bar: two seeded orgs, acting as org A,
+org B's rows are never visible (`pytest tests/`, needs the local Postgres).
 
 ## Run (dev)
 

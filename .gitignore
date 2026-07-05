@@ -6,3 +6,4 @@ venv/
 .env.local
 *.egg-info/
 .ruff_cache/
+.pgdata/

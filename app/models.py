@@ -1,19 +1,23 @@
 """Product data model (Postgres). PRODUCT concerns ONLY.
 
-orgs -> users, orgs -> workspaces, workspaces -> settings. A workspace points at
-an engine deployment via `engine_export_url` — that is the seam by which the
-product (later, multi-tenant) maps a tenant to its engine. Engine operational
-data (issues/decisions/attempts/fleet) is NOT modelled here; it is read live over
-the export interface.
+Multi-tenant: `orgs` is the tenant boundary. Users are global identities that
+join orgs through `memberships` (role is per-org). Org-owned tables inherit
+`OrgScoped`, which both adds the org_id FK and marks the table for the
+structural isolation layer in app/tenancy.py — every ORM query against an
+OrgScoped model is automatically filtered to the session's bound org, and a
+session with no bound org is refused. Engine operational data (issues/
+decisions/attempts/fleet) is NOT modelled here; it is read live over the
+export interface.
 """
 from __future__ import annotations
 
+import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import DateTime, Enum as SAEnum, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
 from app.db import Base
 
@@ -22,38 +26,97 @@ def _uuid() -> uuid.UUID:
     return uuid.uuid4()
 
 
+class Role(str, enum.Enum):
+    """Per-org role, carried on the membership (a user may be owner of one org
+    and member of another).
+
+    owner: full control incl. billing + delete org (billing enforced later)
+    admin: manage workspaces/repos, approve PRs, invite members
+    member: read-only dashboard access
+    """
+
+    owner = "owner"
+    admin = "admin"
+    member = "member"
+
+
+# Rank for "at least this role" checks (see app.tenancy.require_role).
+ROLE_RANK: dict[Role, int] = {Role.member: 0, Role.admin: 1, Role.owner: 2}
+
+
+class OrgScoped:
+    """Mixin marking a table as org-owned. Adds the org_id FK and enrolls the
+    model in the tenancy layer's automatic filtering (app/tenancy.py). Every
+    future per-org table must inherit this — that is what makes isolation
+    structural rather than per-query discipline.
+    """
+
+    @declared_attr
+    def org_id(cls) -> Mapped[uuid.UUID]:  # noqa: N805 — SQLAlchemy declared_attr
+        return mapped_column(
+            ForeignKey("orgs.id", ondelete="CASCADE"), nullable=False, index=True
+        )
+
+
 class Org(Base):
     __tablename__ = "orgs"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     name: Mapped[str] = mapped_column(String(200))
     slug: Mapped[str] = mapped_column(String(100), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # SEAM (Stage 5, billing): subscription/plan columns attach here.
 
-    users: Mapped[list["User"]] = relationship(back_populates="org")
+    memberships: Mapped[list["Membership"]] = relationship(back_populates="org")
     workspaces: Mapped[list["Workspace"]] = relationship(back_populates="org")
 
 
 class User(Base):
+    """Global user identity. Org affiliation and role live on Membership."""
+
     __tablename__ = "users"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"))
     email: Mapped[str] = mapped_column(String(320), unique=True)
     name: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    # Auth/roles are a later stage; this is a placeholder seam.
-    role: Mapped[str] = mapped_column(String(50), default="owner")
+    # SEAM (Stage 2, auth): filled by signup/login; no auth logic in this stage.
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    org: Mapped[Org] = relationship(back_populates="users")
+    memberships: Mapped[list["Membership"]] = relationship(back_populates="user")
 
 
-class Workspace(Base):
+class Membership(Base):
+    """User <-> org join with a per-org role. Deliberately NOT OrgScoped: it is
+    the table the tenancy layer reads to decide which orgs a user may act in,
+    so it must be queryable before an org context exists.
+    """
+
+    __tablename__ = "memberships"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    org_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("orgs.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[Role] = mapped_column(
+        SAEnum(Role, name="membership_role", values_callable=lambda e: [m.value for m in e])
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (UniqueConstraint("user_id", "org_id", name="uq_membership_user_org"),)
+
+    user: Mapped[User] = relationship(back_populates="memberships")
+    org: Mapped[Org] = relationship(back_populates="memberships")
+
+
+class Workspace(OrgScoped, Base):
     __tablename__ = "workspaces"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(200))
     slug: Mapped[str] = mapped_column(String(100))
     # The engine this workspace reads from (engine <-> backend seam). NULL means
-    # "use the service default ENGINE_EXPORT_URL".
+    # "use the service default ENGINE_EXPORT_URL". SEAM (Stage 3): per-org
+    # engine config attaches to the workspace via this org anchor.
     engine_export_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -63,7 +126,12 @@ class Workspace(Base):
     settings: Mapped[list["Setting"]] = relationship(back_populates="workspace")
 
 
-class Setting(Base):
+class Setting(OrgScoped, Base):
+    """Workspace settings. Carries a denormalized org_id (always equal to its
+    workspace's org_id) so every org-owned row is filterable by org directly —
+    uniform isolation now, row-level security later.
+    """
+
     __tablename__ = "settings"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))

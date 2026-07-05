@@ -8,7 +8,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.deps import CurrentUser, WorkspaceCtx, get_current_user, get_engine, get_workspace
+from app.deps import WorkspaceCtx, get_engine, get_workspace
+from app.tenancy import TenantContext, get_tenant_context
 from app.engine_client import EngineClient, EngineUnavailable
 from app.metrics import compute_metrics
 from app.monitoring import fleet_health, run_health
@@ -52,9 +53,13 @@ def health(db: Session = Depends(get_db), engine: EngineClient = Depends(get_eng
 
 
 @router.get("/context", response_model=WorkspaceContext)
-def context(user: CurrentUser = Depends(get_current_user),
+def context(ctx: TenantContext = Depends(get_tenant_context),
             ws: WorkspaceCtx = Depends(get_workspace)) -> WorkspaceContext:
-    return WorkspaceContext(workspace_id=ws.id, workspace_name=ws.name, user_email=user.email)
+    return WorkspaceContext(
+        workspace_id=ws.id, workspace_name=ws.name, user_email=ctx.user_email,
+        org_id=str(ctx.org_id), org_slug=ctx.org_slug, org_name=ctx.org_name,
+        role=ctx.role.value,
+    )
 
 
 @router.get("/fleet", response_model=list[Agent])

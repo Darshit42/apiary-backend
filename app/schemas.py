@@ -166,3 +166,8 @@ class WorkspaceContext(BaseModel):
     workspace_id: str
     workspace_name: str
     user_email: str
+    # Multi-tenant context (additive): the acting org + the user's per-org role.
+    org_id: str | None = None
+    org_slug: str | None = None
+    org_name: str | None = None
+    role: str | None = None

@@ -1,0 +1,216 @@
+"""Structural tenant isolation. THE single org-scoped data-access layer.
+
+How it works
+------------
+1. `get_tenant_context` resolves the acting user + current org for a request.
+   This is the ONE auth seam: today it reads dev headers (X-Dev-User-Email /
+   X-Dev-Org-Slug) with config fallbacks; Stage 2 replaces its internals with
+   real session auth. Nothing else changes.
+2. `get_org_db` yields a Session bound to that org (session.info carries the
+   org_id). Routes get org-owned data through this dependency.
+3. Two global Session event listeners make the isolation structural:
+   - every ORM SELECT/UPDATE/DELETE touching an `OrgScoped` model is rewritten
+     with `WHERE org_id = <bound org>` (with_loader_criteria), so a route
+     physically cannot fetch another org's rows — even a naive
+     `select(Workspace)` with no filter;
+   - a session with NO bound org that touches an OrgScoped model raises
+     UnscopedOrgQueryError, so holding a raw `get_db` session does not bypass
+     the layer. Flushes are guarded the same way, and new org-owned rows are
+     auto-stamped with the bound org (a write into another org raises).
+
+Seeds/migrations/tests that legitimately need to cross orgs must say so
+explicitly via `unscoped_session()`.
+"""
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+from fastapi import Depends, Header, HTTPException
+from sqlalchemy import event, select
+from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
+
+from app.config import settings
+from app.db import SessionLocal, get_db
+from app.models import ROLE_RANK, Membership, Org, OrgScoped, Role, User
+
+_ORG_ID_KEY = "tenancy_org_id"
+_ALLOW_UNSCOPED_KEY = "tenancy_allow_unscoped"
+
+
+class UnscopedOrgQueryError(RuntimeError):
+    """An org-owned table was queried through a session with no bound org."""
+
+
+class CrossOrgWriteError(RuntimeError):
+    """An org-owned row was written with an org_id other than the bound org."""
+
+
+# --------------------------------------------------------------------------
+# Request context (the Stage 2 auth seam — swap internals here, nowhere else)
+# --------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class TenantContext:
+    user_id: uuid.UUID
+    user_email: str
+    org_id: uuid.UUID
+    org_slug: str
+    org_name: str
+    role: Role
+
+
+def get_tenant_context(
+    x_dev_user_email: str | None = Header(default=None),
+    x_dev_org_slug: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> TenantContext:
+    """Resolve the acting user and current org.
+
+    DEV STUB: identity comes from headers (fallback: settings.dev_user_email;
+    org falls back to the user's earliest membership). Stage 2 replaces this
+    resolution with verified session auth — same return shape.
+    """
+    email = x_dev_user_email or settings.dev_user_email
+    user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=401, detail=f"unknown user: {email}")
+
+    q = (
+        select(Membership, Org)
+        .join(Org, Membership.org_id == Org.id)
+        .where(Membership.user_id == user.id)
+    )
+    if x_dev_org_slug:
+        row = db.execute(q.where(Org.slug == x_dev_org_slug)).first()
+        if row is None:
+            raise HTTPException(
+                status_code=403, detail=f"user is not a member of org '{x_dev_org_slug}'"
+            )
+    else:
+        row = db.execute(q.order_by(Membership.created_at)).first()
+        if row is None:
+            raise HTTPException(status_code=403, detail="user belongs to no org")
+    membership, org = row
+    return TenantContext(
+        user_id=user.id, user_email=user.email,
+        org_id=org.id, org_slug=org.slug, org_name=org.name, role=membership.role,
+    )
+
+
+# --------------------------------------------------------------------------
+# The org-scoped session — the only sanctioned path to org-owned data
+# --------------------------------------------------------------------------
+
+def get_org_db(ctx: TenantContext = Depends(get_tenant_context)) -> Iterator[Session]:
+    """Yield a Session bound to the request's org. Every ORM query it runs
+    against an OrgScoped model is auto-filtered to that org by the listeners
+    below; writes are auto-stamped and cross-org writes refused.
+    """
+    db = SessionLocal()
+    db.info[_ORG_ID_KEY] = ctx.org_id
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+@contextmanager
+def unscoped_session() -> Iterator[Session]:
+    """Explicit escape hatch for seeds/admin/tests that must cross orgs.
+    Never hand this to request code.
+    """
+    db = SessionLocal()
+    db.info[_ALLOW_UNSCOPED_KEY] = True
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def bind_org(db: Session, org_id: uuid.UUID) -> Session:
+    """Bind an existing session to an org (test/tooling helper)."""
+    db.info[_ORG_ID_KEY] = org_id
+    db.info.pop(_ALLOW_UNSCOPED_KEY, None)
+    return db
+
+
+# --------------------------------------------------------------------------
+# Role gate (model-level helper; real per-route enforcement lands with the
+# routes of later stages)
+# --------------------------------------------------------------------------
+
+def require_role(minimum: Role):
+    """Dependency factory: require the acting user's role in the current org
+    to be at least `minimum`. Usage: Depends(require_role(Role.admin)).
+    """
+
+    def _check(ctx: TenantContext = Depends(get_tenant_context)) -> TenantContext:
+        if ROLE_RANK[ctx.role] < ROLE_RANK[minimum]:
+            raise HTTPException(
+                status_code=403,
+                detail=f"requires role >= {minimum.value} (you are {ctx.role.value})",
+            )
+        return ctx
+
+    return _check
+
+
+# --------------------------------------------------------------------------
+# Global enforcement listeners (registered on the Session class: they apply
+# to every session in the process — that is what makes bypass hard)
+# --------------------------------------------------------------------------
+
+def _touches_org_scoped(state: ORMExecuteState) -> bool:
+    return any(issubclass(m.class_, OrgScoped) for m in state.all_mappers)
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _enforce_org_scope(state: ORMExecuteState) -> None:
+    if not (state.is_select or state.is_update or state.is_delete):
+        return
+    if not _touches_org_scoped(state):
+        return
+    org_id = state.session.info.get(_ORG_ID_KEY)
+    if org_id is None:
+        if state.session.info.get(_ALLOW_UNSCOPED_KEY):
+            return
+        raise UnscopedOrgQueryError(
+            "org-owned data queried through a session with no bound org; use the "
+            "get_org_db dependency (or unscoped_session() for seeds/admin tooling)"
+        )
+    if state.is_select and (state.is_column_load or state.is_relationship_load):
+        # Loads of attributes/relationships of rows this session already
+        # legitimately holds; top-level criteria has already gated the rows.
+        return
+    state.statement = state.statement.options(
+        with_loader_criteria(OrgScoped, lambda cls: cls.org_id == org_id, include_aliases=True)
+    )
+
+
+@event.listens_for(Session, "before_flush")
+def _enforce_org_writes(session: Session, flush_context, instances) -> None:  # noqa: ANN001
+    touched = [
+        obj for obj in list(session.new) + list(session.dirty) + list(session.deleted)
+        if isinstance(obj, OrgScoped)
+    ]
+    if not touched:
+        return
+    org_id = session.info.get(_ORG_ID_KEY)
+    if org_id is None:
+        if session.info.get(_ALLOW_UNSCOPED_KEY):
+            return
+        raise UnscopedOrgQueryError(
+            "org-owned data written through a session with no bound org; use the "
+            "get_org_db dependency (or unscoped_session() for seeds/admin tooling)"
+        )
+    for obj in touched:
+        if obj.org_id is None:
+            obj.org_id = org_id  # auto-stamp new rows with the bound org
+        elif obj.org_id != org_id:
+            raise CrossOrgWriteError(
+                f"attempted to write {type(obj).__name__} for org {obj.org_id} "
+                f"through a session bound to org {org_id}"
+            )

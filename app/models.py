@@ -132,6 +132,13 @@ class Workspace(OrgScoped, Base):
     assigned_fleet_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("preset_fleets.id", ondelete="SET NULL"), nullable=True
     )
+    # Stage 3: where fix jobs run. 'hosted' = our infra (ephemeral isolated
+    # workspaces); 'runner' = a future client self-hosted runner (seam only).
+    execution_mode: Mapped[str] = mapped_column(String(20), default="hosted",
+                                                server_default="hosted")
+    # The repo's default branch PRs target (validated on connect later; 'main' now).
+    base_branch: Mapped[str] = mapped_column(String(200), default="main",
+                                             server_default="main")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (UniqueConstraint("org_id", "slug", name="uq_workspace_org_slug"),)
@@ -280,3 +287,56 @@ class EmailVerificationToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Engine per-org state (Stage 3). OrgScoped, so it rides the Stage-1 isolation
+# layer — NOT a parallel store. issues = scanned work items; jobs = the record
+# of a fix run. Jobs persist METADATA ONLY (changed paths, diff stat, outcome,
+# PR url) — never the diff content or client code (the hosted confidentiality
+# stance: client code is transient, destroyed after each job).
+# ---------------------------------------------------------------------------
+
+class Issue(OrgScoped, Base):
+    __tablename__ = "issues"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    number: Mapped[int] = mapped_column()                      # GitHub issue number
+    title: Mapped[str] = mapped_column(String(500))
+    repo_slug: Mapped[str] = mapped_column(String(200))
+    state: Mapped[str] = mapped_column(String(20), default="open", server_default="open")
+    # Best-effort predicted file areas (drives the sparse checkout).
+    predicted_paths: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    # classify verdict: 'fleet' (auto-fixable) | 'escalate' (needs human) | NULL (unclassified)
+    route: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (UniqueConstraint("workspace_id", "number", name="uq_issue_workspace_number"),)
+
+
+class Job(OrgScoped, Base):
+    """One fix-run record. status walks pending -> running -> (succeeded via
+    pr_opened | vetoed | failed). Metadata only; no client code persisted.
+    """
+
+    __tablename__ = "jobs"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    issue_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), index=True)
+    execution_mode: Mapped[str] = mapped_column(String(20), default="hosted")
+    status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending")
+    # outcome of the execution: fixed | no_fix | test_failed | error (set by executor);
+    # then the control-plane verdict may override to 'vetoed'.
+    outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    tests_passed: Mapped[bool | None] = mapped_column(nullable=True)
+    files_changed: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    lines_added: Mapped[int] = mapped_column(default=0, server_default="0")
+    lines_removed: Mapped[int] = mapped_column(default=0, server_default="0")
+    tokens: Mapped[int] = mapped_column(default=0, server_default="0")
+    cost: Mapped[float] = mapped_column(default=0.0, server_default="0")
+    veto_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    pr_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    error: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

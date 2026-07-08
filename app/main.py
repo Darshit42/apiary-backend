@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routers import api, auth, workspaces
+from app.routers import api, auth, jobs, workspaces
 
 app = FastAPI(
     title="Apiary Product API",
@@ -35,6 +35,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(workspaces.router)
+app.include_router(jobs.router)
 app.include_router(api.router)
 
 

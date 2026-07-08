@@ -110,7 +110,9 @@ def diff_and_stat(dest: Path) -> tuple[str, list[str], int, int]:
     working-tree changes the agent produced. Untracked files are staged first so
     new files appear in the diff.
     """
-    _git(["add", "-A"], cwd=dest, token=None)
+    # --sparse: stage EVERYTHING the agent touched, even paths it created outside
+    # the sparse slice, so the control-plane enforcer sees (and can veto) them.
+    _git(["add", "--sparse", "-A"], cwd=dest, token=None)
     diff = _git(["diff", "--cached"], cwd=dest, token=None)
     names = _git(["diff", "--cached", "--name-only"], cwd=dest, token=None)
     changed = [n for n in names.splitlines() if n]

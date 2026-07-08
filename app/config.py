@@ -50,6 +50,19 @@ class Settings(BaseSettings):
     github_api_url: str = "https://api.github.com"
     github_timeout_seconds: float = 8.0
 
+    # --- Hosted executor (Stage 3) ---
+    # Root under which per-job ephemeral workspaces are created and destroyed.
+    # Empty -> a system temp dir. Each job gets a unique per-org subdir here.
+    jobs_root: str = ""
+    git_timeout_seconds: float = 120.0
+    # Cap on agent + test run time per job (seconds).
+    job_timeout_seconds: float = 300.0
+    # Protected paths: a diff touching any of these is vetoed by the enforcer.
+    protected_paths: tuple[str, ...] = (
+        ".github/", ".git/", "Dockerfile", "docker-compose", ".env",
+        "infra/", "deploy/", "terraform/", "*.pem", "*.key", "secrets",
+    )
+
     # A periodic engine cycle older than this (seconds) is considered stale ->
     # "the loop has stalled" (the thing you most need to see on an unattended run).
     cycle_stale_seconds: int = 600

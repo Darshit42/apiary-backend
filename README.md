@@ -79,6 +79,36 @@ returned or logged — the API shows only `connected` / last-4 / login. The
 `tests/test_stage4a.py` proves cross-org isolation of repos/credentials/fleets,
 that the raw token is in no DB column or response, and role enforcement.
 
+## Hosted executor (Stage 3)
+
+Fix jobs run PER-ORG on our infra in an **ephemeral, per-org-isolated workspace**:
+sparse+shallow+partial checkout of only the predicted slice, run the agent, run
+tests, return the result, **destroy the workspace** — client code never persists.
+
+- **Executor seam** (`app/executor/`): an `Executor` takes a `FixJob` and returns
+  `{diff, tests, files_changed, tokens, cost}`. `HostedExecutor` is built;
+  `RunnerExecutor` (client self-hosted runner) is a defined stub — `executor_for(mode)`
+  picks by `workspace.execution_mode` and callers are agnostic. The `AgentStrategy`
+  is the seam where the real Claude agent plugs in.
+- **Ephemerality**: `ephemeral_workspace` (org+job in the dir name; never shared)
+  shreds on exit — success, failure, or crash. Proven in tests.
+- **Credential safety**: the token is decrypted in memory (Stage-4a provider seam),
+  injected to git via `GIT_CONFIG_*` env vars — never written to `.git/config` or
+  workspace disk, never logged — and dropped after checkout.
+- **Size independence**: `git clone --sparse --filter=blob:none --depth 1` slices the
+  working tree to the predicted paths; a 5 GB repo costs the same as a 5 MB one.
+- **Enforcer verdict on the control plane** (`app/enforcer.py`): the executor
+  proposes; the control plane decides on the ACTUAL returned diff (tests-must-pass,
+  protected-path veto, never-merge) and only then opens the PR (`app/pr.py`). This is
+  what keeps the future runner model safe — a runner can propose, only we authorize.
+- **State**: `issues`/`jobs` are OrgScoped (Stage-1 layer) — not a parallel store.
+  Jobs persist **metadata only** (changed paths, diff stat, outcome, PR url), never
+  the diff or client code. `GET /api/v1/jobs` surfaces them per-org.
+
+`tests/test_stage3_execution.py` is the acceptance bar (two-org isolation,
+ephemerality, credential-on-disk, sparse slice, the seam, enforcer). See real runs:
+`python -m scripts.run_demo_jobs` then the dashboard's Fix Jobs view.
+
 ## Authentication
 
 Identity is a **server-side session** in an httpOnly cookie. We chose cookies over

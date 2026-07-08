@@ -77,7 +77,10 @@ def sparse_checkout(dest: Path, remote_url: str, base_branch: str,
     """Materialize only `paths` of `remote_url`@`base_branch` into `dest`."""
     # --sparse starts the working tree at root-level files only; --filter=blob:none
     # + --depth 1 avoid downloading history/blobs outside the slice.
-    _git(["clone", "--filter=blob:none", "--depth", "1", "--single-branch",
+    # core.autocrlf=false at CLONE time so the initial checkout keeps LF bytes —
+    # a diff generated here then applies cleanly in the PR opener's fresh checkout.
+    _git(["clone", "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+          "--filter=blob:none", "--depth", "1", "--single-branch",
           "--branch", base_branch, "--sparse", remote_url, str(dest)],
          cwd=None, token=token)
     # Expand the slice to the predicted directories (root files stay included).

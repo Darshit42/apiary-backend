@@ -7,3 +7,4 @@ venv/
 *.egg-info/
 .ruff_cache/
 .pgdata/
+.demo-repo/

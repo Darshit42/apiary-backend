@@ -33,6 +33,7 @@ class JobOut(BaseModel):
     veto_reason: str | None
     error: str | None
     created_at: str | None
+    started_at: str | None
     finished_at: str | None
 
 
@@ -55,6 +56,7 @@ def list_jobs(db: Session = Depends(get_org_db)) -> list[JobOut]:
             tokens=j.tokens, cost=j.cost, pr_url=j.pr_url,
             veto_reason=j.veto_reason, error=j.error,
             created_at=j.created_at.isoformat() if j.created_at else None,
+            started_at=j.started_at.isoformat() if j.started_at else None,
             finished_at=j.finished_at.isoformat() if j.finished_at else None,
         ))
     return out

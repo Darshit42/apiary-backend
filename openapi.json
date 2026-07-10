@@ -2514,6 +2514,17 @@
             ],
             "title": "Created At"
           },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -2545,6 +2556,7 @@
           "veto_reason",
           "error",
           "created_at",
+          "started_at",
           "finished_at"
         ],
         "title": "JobOut"

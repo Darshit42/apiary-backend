@@ -75,16 +75,19 @@ def _sparse_patterns(paths: list[str]) -> list[str]:
 def sparse_checkout(dest: Path, remote_url: str, base_branch: str,
                     paths: list[str], token: str | None) -> None:
     """Materialize only `paths` of `remote_url`@`base_branch` into `dest`."""
-    # --sparse starts the working tree at root-level files only; --filter=blob:none
-    # + --depth 1 avoid downloading history/blobs outside the slice.
-    # core.autocrlf=false at CLONE time so the initial checkout keeps LF bytes —
-    # a diff generated here then applies cleanly in the PR opener's fresh checkout.
-    _git(["clone", "-c", "core.autocrlf=false", "-c", "core.eol=lf",
-          "--filter=blob:none", "--depth", "1", "--single-branch",
-          "--branch", base_branch, "--sparse", remote_url, str(dest)],
-         cwd=None, token=token)
-    # Expand the slice to the predicted directories (root files stay included).
+    # --filter=blob:none + --depth 1 avoid downloading history/blobs outside the
+    # slice. core.autocrlf=false at CLONE time so the initial checkout keeps LF
+    # bytes — a diff generated here then applies cleanly in the PR opener's fresh
+    # checkout. With predicted paths we start sparse (--sparse = root files only)
+    # and expand; with NONE we do a full shallow checkout so the agent can explore.
     patterns = _sparse_patterns(paths)
+    clone = ["clone", "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+             "--filter=blob:none", "--depth", "1", "--single-branch",
+             "--branch", base_branch]
+    if paths:
+        clone.append("--sparse")
+    clone += [remote_url, str(dest)]
+    _git(clone, cwd=None, token=token)
     if patterns:
         _git(["sparse-checkout", "set", *patterns], cwd=dest, token=token)
     # Identity for the commit the agent's fix will produce.

@@ -75,3 +75,23 @@ def verify_pat(token: str, repo_slug: str, *, client: httpx.Client | None = None
 
     login = who.json().get("login") if who.status_code == 200 else None
     return RepoAccess(repo_slug=repo_slug, login=login, can_write=True)
+
+
+def list_open_issues(token: str, repo_slug: str, limit: int = 10) -> list[dict]:
+    """Open issues for a repo (excludes PRs). Used by the fleet scanner. Returns
+    [{number, title, body}]. Token in memory only, never logged."""
+    base = settings.github_api_url.rstrip("/")
+    with httpx.Client(timeout=settings.github_timeout_seconds) as client:
+        resp = client.get(f"{base}/repos/{repo_slug}/issues",
+                          headers=_headers(token),
+                          params={"state": "open", "per_page": limit})
+    if resp.status_code != 200:
+        raise GitHubValidationError(
+            f"could not list issues for '{repo_slug}' (HTTP {resp.status_code})")
+    out: list[dict] = []
+    for it in resp.json():
+        if "pull_request" in it:            # the issues API also returns PRs — skip them
+            continue
+        out.append({"number": it["number"], "title": it.get("title") or "",
+                    "body": it.get("body") or ""})
+    return out

@@ -57,13 +57,12 @@ def scan_issue(db: Session, ws: Workspace, number: int, title: str,
 # ------------------------------------------------------------------ classify
 
 def classify_issue(issue: Issue) -> str:
-    """Minimal gate/route: an issue with predicted paths that are all safe routes
-    to the fleet; otherwise escalate to a human. (The full LLM classifier is the
-    engine's; this is the deciding stub the hosted executor consumes.)"""
+    """Minimal gate/route: escalate to a human only if a predicted path is
+    protected; otherwise route to the fleet (no prediction -> the agent explores
+    the full checkout). The full LLM classifier is the engine's; this is the
+    deciding stub the hosted executor consumes."""
     paths = issue.predicted_paths or []
-    if not paths:
-        route = "escalate"
-    elif any(is_protected(p, settings.protected_paths) for p in paths):
+    if any(is_protected(p, settings.protected_paths) for p in paths):
         route = "escalate"
     else:
         route = "fleet"

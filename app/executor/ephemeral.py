@@ -12,6 +12,7 @@ import secrets
 import shutil
 import stat
 import tempfile
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,9 +31,17 @@ def _force_rw(func, path, _exc):  # noqa: ANN001 — shutil.rmtree onerror signa
 
 
 def shred(path: Path) -> None:
-    """Remove `path` entirely. Idempotent; tolerant of read-only git objects."""
-    if path.exists():
-        shutil.rmtree(path, onerror=_force_rw)
+    """Remove `path` entirely. Idempotent; tolerant of read-only git objects AND
+    of transient Windows file locks (a just-exited agent/git process can briefly
+    hold a handle) — retries with short backoff so cleanup is reliable.
+    """
+    for attempt in range(6):
+        if not path.exists():
+            return
+        shutil.rmtree(path, onerror=_force_rw)   # onerror swallows; may leave locked files
+        if not path.exists():
+            return
+        time.sleep(0.3 * (attempt + 1))          # let the OS release lingering handles
 
 
 @contextmanager

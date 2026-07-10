@@ -8,9 +8,12 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+import os
+
 from app.config import settings
 from app.executor.base import AgentStrategy, ExecutionResult, FixJob
 from app.executor.checkout import diff_and_stat, sparse_checkout
+from app.executor.detect import detect_test_plan
 from app.executor.ephemeral import ephemeral_workspace
 
 
@@ -41,7 +44,7 @@ class HostedExecutor:
                     )
 
                 diff, changed, added, removed = diff_and_stat(checkout)
-                passed, test_output = self._run_tests(checkout, job.test_command)
+                passed, test_output = self._run_tests(job, checkout)
                 return ExecutionResult(
                     outcome="fixed" if passed else "test_failed",
                     diff=diff, files_changed=changed,
@@ -56,15 +59,31 @@ class HostedExecutor:
                 del token
         # workspace (and every byte of client code) is now destroyed.
 
-    def _run_tests(self, checkout: Path, command: list[str]) -> tuple[bool, str]:
-        if not command:
-            return True, "(no test command configured)"
-        try:
-            proc = subprocess.run(
-                command, cwd=str(checkout), capture_output=True, text=True,
-                timeout=settings.job_timeout_seconds,
-            )
-        except subprocess.TimeoutExpired:
-            return False, "tests timed out"
-        out = (proc.stdout + proc.stderr)[-4000:]
-        return proc.returncode == 0, out
+    def _run_tests(self, job: FixJob, checkout: Path) -> tuple[bool, str]:
+        # Auto-detect the gate that fits the repo (node/python/go/rust); fall back
+        # to the job's explicit test_command; else it's unverified.
+        plan = detect_test_plan(checkout)
+        if plan is not None:
+            return self._run_steps(plan.workdir, plan.steps, plan.env)
+        if job.test_command:
+            return self._run_steps(checkout, [job.test_command], {})
+        return True, "(no tests detected or configured)"
+
+    def _run_steps(self, workdir: Path, steps: list[list[str]],
+                   extra_env: dict[str, str]) -> tuple[bool, str]:
+        env = {**os.environ, **extra_env}
+        chunks: list[str] = []
+        for step in steps:
+            try:
+                proc = subprocess.run(
+                    step, cwd=str(workdir), env=env, capture_output=True, text=True,
+                    timeout=settings.job_timeout_seconds,
+                )
+            except FileNotFoundError:
+                return False, f"command not found: {step[0]}"
+            except subprocess.TimeoutExpired:
+                return False, f"step timed out: {' '.join(step)}"
+            chunks.append(f"$ {' '.join(step)}\n{(proc.stdout + proc.stderr)[-1500:]}")
+            if proc.returncode != 0:
+                return False, "\n".join(chunks)[-4000:]
+        return True, "\n".join(chunks)[-4000:]

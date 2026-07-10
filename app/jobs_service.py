@@ -122,7 +122,11 @@ def run_fix_job(db: Session, job: Job, agent: AgentStrategy,
     job.lines_removed = result.lines_removed
     job.tokens = result.tokens
     job.cost = result.cost
+    # Surface WHY tests failed (last lines of the build/test output) so a failed
+    # job is diagnosable in the UI, not just "tests did not pass".
     job.error = result.error
+    if result.outcome == "test_failed" and result.test_output:
+        job.error = result.test_output[-800:]
 
     # ENFORCER VERDICT — control plane, over the ACTUAL returned diff.
     verdict = enforce(result)

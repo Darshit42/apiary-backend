@@ -9,12 +9,24 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import os
+import shutil
 
 from app.config import settings
 from app.executor.base import AgentStrategy, ExecutionResult, FixJob
 from app.executor.checkout import diff_and_stat, sparse_checkout
 from app.executor.detect import detect_test_plan
 from app.executor.ephemeral import ephemeral_workspace
+
+
+def _resolve(step: list[str]) -> list[str]:
+    """Make a command runnable across platforms. On Windows, `npm`/`yarn`/etc.
+    resolve to `.cmd`/`.bat` shims that CreateProcess can't run directly — launch
+    those via `cmd /c`. Elsewhere, resolve the executable on PATH.
+    """
+    exe = shutil.which(step[0]) or step[0]
+    if os.name == "nt" and exe.lower().endswith((".cmd", ".bat")):
+        return ["cmd", "/c", exe, *step[1:]]
+    return [exe, *step[1:]]
 
 
 @dataclass
@@ -76,8 +88,8 @@ class HostedExecutor:
         for step in steps:
             try:
                 proc = subprocess.run(
-                    step, cwd=str(workdir), env=env, capture_output=True, text=True,
-                    timeout=settings.job_timeout_seconds,
+                    _resolve(step), cwd=str(workdir), env=env, capture_output=True,
+                    text=True, timeout=settings.job_timeout_seconds,
                 )
             except FileNotFoundError:
                 return False, f"command not found: {step[0]}"

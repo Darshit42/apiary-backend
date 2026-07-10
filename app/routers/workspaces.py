@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app import crypto
 from app.credentials import masked_status
-from app.github import GitHubValidationError, verify_pat
+from app.github import GitHubValidationError, verify_git_access, verify_pat
 from app.models import Credential, PresetFleet, Role, Workspace
 from app.tenancy import TenantContext, get_org_db, require_role
 
@@ -114,6 +114,9 @@ def connect_repo(workspace_id: uuid.UUID, body: ConnectRepoIn,
     # Validate BEFORE storing: never persist an invalid/under-scoped credential.
     try:
         access = verify_pat(body.pat, body.repo_slug)
+        # Ground-truth git check — catches a token that passes the REST metadata
+        # check but lacks Contents (can't actually clone/push).
+        verify_git_access(body.pat, body.repo_slug)
     except GitHubValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

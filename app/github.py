@@ -77,6 +77,40 @@ def verify_pat(token: str, repo_slug: str, *, client: httpx.Client | None = None
     return RepoAccess(repo_slug=repo_slug, login=login, can_write=True)
 
 
+def verify_git_access(token: str, repo_slug: str) -> None:
+    """Confirm the token can actually perform GIT operations on the repo — the
+    real test of the Contents permission. The REST /repos check is NOT enough:
+    for a repo you own it reports push=true from your OWNER role regardless of a
+    fine-grained token's granted scopes, so a metadata-only token slips through.
+    A `git ls-remote` with the token is the ground truth. Raises on failure.
+    """
+    import os
+    import subprocess
+
+    from app.executor.checkout import _auth_env
+
+    try:
+        proc = subprocess.run(
+            ["git", "ls-remote", f"https://github.com/{repo_slug}", "HEAD"],
+            env={**os.environ, **_auth_env(token)},
+            capture_output=True, text=True, timeout=settings.github_timeout_seconds + 20,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise GitHubValidationError(f"could not reach the repo over git: {exc}") from exc
+    if proc.returncode == 0:
+        return
+    err = proc.stderr.lower()
+    if "not granted" in err:
+        raise GitHubValidationError(
+            f"the token cannot access code in '{repo_slug}'. A fine-grained PAT "
+            "needs Repository permissions: Contents (Read and write), Pull requests "
+            "(Read and write), and Issues (Read) — 'metadata only' is not enough. "
+            "Re-create the token with those permissions and reconnect.")
+    if "authentication failed" in err or "invalid" in err:
+        raise GitHubValidationError("the token was rejected by git (invalid or expired)")
+    raise GitHubValidationError(f"git could not access '{repo_slug}': {proc.stderr.strip()[:200]}")
+
+
 def list_open_issues(token: str, repo_slug: str, limit: int = 10) -> list[dict]:
     """Open issues for a repo (excludes PRs). Used by the fleet scanner. Returns
     [{number, title, body}]. Token in memory only, never logged."""

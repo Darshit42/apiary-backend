@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.agents import ClaudeCodeAgent
 from app.config import settings
-from app.fleet_service import run_pending_jobs, scan_and_queue
+from app.fleet_service import reap_stale_jobs, run_pending_jobs, scan_and_queue
 from app.github import GitHubValidationError, list_open_issues
 from app.models import Role, Workspace
 from app.tenancy import TenantContext, get_org_db, require_role
@@ -52,6 +52,8 @@ def run_fleet(workspace_id: uuid.UUID,
               ctx: TenantContext = Depends(require_role(Role.admin)),
               db: Session = Depends(get_org_db)) -> RunFleetOut:
     ws = _require_ready_ws(db, workspace_id)
+    # Self-heal any jobs orphaned by a prior worker/process death before starting.
+    reap_stale_jobs(db, ws.id, settings.job_timeout_seconds * 2)
     key = str(ws.id)
     with _lock:
         if key in _running:

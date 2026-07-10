@@ -9,6 +9,7 @@ checkout/agent/tests/PR, run in a background thread with its own session).
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,6 +26,24 @@ IssueLister = Callable[[str, str, int], list[dict]]
 
 # Issues with a job already in one of these states are not re-dispatched.
 _ACTIVE = ("pending", "running", "pr_opened")
+
+
+def reap_stale_jobs(db: Session, ws_id, max_age_seconds: float) -> int:
+    """Mark jobs stuck in running/pending past `max_age_seconds` as failed — a
+    self-heal for jobs orphaned by a worker/process death. Returns count reaped."""
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
+    stale = db.execute(
+        select(Job).where(Job.workspace_id == ws_id, Job.status.in_(("running", "pending")),
+                          Job.created_at < cutoff)
+    ).scalars().all()
+    for job in stale:
+        job.status = "failed"
+        job.outcome = "error"
+        job.error = "job did not finish (worker interrupted); reaped as stale"
+        job.finished_at = datetime.now(timezone.utc)
+    if stale:
+        db.commit()
+    return len(stale)
 
 
 def scan_and_queue(db: Session, ws: Workspace, lister: IssueLister,

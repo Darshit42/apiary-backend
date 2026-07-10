@@ -27,6 +27,7 @@ def stub_github(monkeypatch):
     def _ok(token: str, repo_slug: str) -> RepoAccess:
         return RepoAccess(repo_slug=repo_slug, login="octocat", can_write=True)
     monkeypatch.setattr(wr, "verify_pat", _ok)
+    monkeypatch.setattr(wr, "verify_git_access", lambda token, repo_slug: None)
     return _ok
 
 

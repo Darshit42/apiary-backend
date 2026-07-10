@@ -91,6 +91,26 @@ def run_fleet(workspace_id: uuid.UUID,
                        dispatched=len(result["dispatched"]))
 
 
+class ResetJobsOut(BaseModel):
+    reset: int
+
+
+@router.post("/workspaces/{workspace_id}/reset-jobs", response_model=ResetJobsOut)
+def reset_jobs(workspace_id: uuid.UUID,
+               ctx: TenantContext = Depends(require_role(Role.admin)),
+               db: Session = Depends(get_org_db)) -> ResetJobsOut:
+    """Manual recovery: mark every running/pending job for this workspace as
+    failed (unstick orphaned jobs) and clear the in-flight lock, so the user can
+    Start Fleet again to retry."""
+    ws = db.get(Workspace, workspace_id)
+    if ws is None:
+        raise HTTPException(status_code=404, detail="workspace not found")
+    n = reap_stale_jobs(db, ws.id, 0)          # age 0 -> reap all running/pending now
+    with _lock:
+        _running.discard(str(ws.id))
+    return ResetJobsOut(reset=n)
+
+
 @router.get("/workspaces/{workspace_id}/fleet-status", response_model=FleetStatusOut)
 def fleet_status(workspace_id: uuid.UUID,
                  db: Session = Depends(get_org_db)) -> FleetStatusOut:

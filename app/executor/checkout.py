@@ -52,6 +52,7 @@ def _git(args: list[str], cwd: Path | None, token: str | None) -> str:
         ["git", *args],
         cwd=str(cwd) if cwd else None,
         env={**os.environ, **_auth_env(token)},
+        stdin=subprocess.DEVNULL,   # never block waiting on stdin (belt-and-suspenders)
         capture_output=True, text=True, timeout=settings.git_timeout_seconds,
     )
     if proc.returncode != 0:

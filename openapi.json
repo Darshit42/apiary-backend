@@ -1027,6 +1027,66 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/reset-jobs": {
+      "post": {
+        "tags": [
+          "fleet"
+        ],
+        "summary": "Reset Jobs",
+        "description": "Manual recovery: mark every running/pending job for this workspace as\nfailed (unstick orphaned jobs) and clear the in-flight lock, so the user can\nStart Fleet again to retry.",
+        "operationId": "reset_jobs_api_v1_workspaces__workspace_id__reset_jobs_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "apiary_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apiary Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResetJobsOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/fleet-status": {
       "get": {
         "tags": [
@@ -2943,6 +3003,19 @@
           "new_password"
         ],
         "title": "ResetConfirmIn"
+      },
+      "ResetJobsOut": {
+        "properties": {
+          "reset": {
+            "type": "integer",
+            "title": "Reset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reset"
+        ],
+        "title": "ResetJobsOut"
       },
       "ResetRequestIn": {
         "properties": {

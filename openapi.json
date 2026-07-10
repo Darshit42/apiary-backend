@@ -968,6 +968,124 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/run-fleet": {
+      "post": {
+        "tags": [
+          "fleet"
+        ],
+        "summary": "Run Fleet",
+        "operationId": "run_fleet_api_v1_workspaces__workspace_id__run_fleet_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "apiary_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apiary Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunFleetOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/fleet-status": {
+      "get": {
+        "tags": [
+          "fleet"
+        ],
+        "summary": "Fleet Status",
+        "operationId": "fleet_status_api_v1_workspaces__workspace_id__fleet_status_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "apiary_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apiary Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetStatusOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -2139,6 +2257,19 @@
         ],
         "title": "FleetOut"
       },
+      "FleetStatusOut": {
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          }
+        },
+        "type": "object",
+        "required": [
+          "running"
+        ],
+        "title": "FleetStatusOut"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2259,6 +2390,10 @@
           "id": {
             "type": "string",
             "title": "Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id"
           },
           "issue_number": {
             "anyOf": [
@@ -2394,6 +2529,7 @@
         "type": "object",
         "required": [
           "id",
+          "workspace_id",
           "issue_number",
           "issue_title",
           "execution_mode",
@@ -2819,6 +2955,40 @@
         ],
         "title": "Role",
         "description": "Per-org role, carried on the membership (a user may be owner of one org\nand member of another).\n\nowner: full control incl. billing + delete org (billing enforced later)\nadmin: manage workspaces/repos, approve PRs, invite members\nmember: read-only dashboard access"
+      },
+      "RunFleetOut": {
+        "properties": {
+          "started": {
+            "type": "boolean",
+            "title": "Started"
+          },
+          "scanned": {
+            "type": "integer",
+            "title": "Scanned",
+            "default": 0
+          },
+          "dispatched": {
+            "type": "integer",
+            "title": "Dispatched",
+            "default": 0
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "started"
+        ],
+        "title": "RunFleetOut"
       },
       "RunHealth": {
         "properties": {

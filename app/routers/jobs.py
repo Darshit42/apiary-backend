@@ -17,6 +17,7 @@ router = APIRouter(prefix="/api/v1", tags=["jobs"])
 
 class JobOut(BaseModel):
     id: str
+    workspace_id: str
     issue_number: int | None
     issue_title: str | None
     execution_mode: str
@@ -45,6 +46,7 @@ def list_jobs(db: Session = Depends(get_org_db)) -> list[JobOut]:
         issue = issues.get(j.issue_id)
         out.append(JobOut(
             id=str(j.id),
+            workspace_id=str(j.workspace_id),
             issue_number=issue.number if issue else None,
             issue_title=issue.title if issue else None,
             execution_mode=j.execution_mode, status=j.status, outcome=j.outcome,

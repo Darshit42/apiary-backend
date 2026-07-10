@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     git_timeout_seconds: float = 120.0
     # Cap on agent + test run time per job (seconds).
     job_timeout_seconds: float = 300.0
+    # Default test command a job runs inside the checkout (overridable per fleet).
+    default_test_command: tuple[str, ...] = ("python", "-m", "pytest", "-q")
+    # Max issues a single "Start Fleet" run scans/dispatches (bounds cost).
+    fleet_max_issues_per_run: int = 5
     # Protected paths: a diff touching any of these is vetoed by the enforcer.
     protected_paths: tuple[str, ...] = (
         ".github/", ".git/", "Dockerfile", "docker-compose", ".env",

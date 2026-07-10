@@ -25,9 +25,14 @@ from app.models import (
 from app.security import hash_password
 from app.tenancy import unscoped_session
 
+import sys
+
 # The test client speaks http, so Secure cookies would not be echoed back.
 # Disable the Secure flag for tests only (production keeps it on).
 settings.session_cookie_secure = False
+# Jobs run their test command in a subprocess — use this venv's python so pytest
+# is available inside the checkout (background fleet jobs use this default).
+settings.default_test_command = (sys.executable, "-m", "pytest", "-q")
 
 # Shared password for fixture users so API tests can log them in for real.
 TEST_PASSWORD = "correct horse battery staple"

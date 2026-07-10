@@ -24,15 +24,25 @@ class CheckoutError(RuntimeError):
 
 
 def _auth_env(token: str | None) -> dict[str, str]:
-    """Env that carries the GitHub token to git without touching disk."""
-    env = {"GIT_TERMINAL_PROMPT": "0"}
+    """Env that carries the GitHub token to git without touching disk, and that
+    DISABLES interactive prompts + the credential manager. Critical on Windows:
+    if auth is rejected, git otherwise launches the GUI Git Credential Manager,
+    which holds the subprocess pipe open and hangs the clone indefinitely (even
+    past the subprocess timeout). With no helper, a bad/under-scoped token fails
+    fast and cleanly, so the job is marked failed instead of orphaned.
+    """
+    configs: list[tuple[str, str]] = [("credential.helper", "")]  # disable all helpers
     if token:
         b64 = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-        env |= {
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": "http.extraheader",
-            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {b64}",
-        }
+        configs.append(("http.extraheader", f"AUTHORIZATION: basic {b64}"))
+    env = {
+        "GIT_TERMINAL_PROMPT": "0",
+        "GCM_INTERACTIVE": "Never",
+        "GIT_CONFIG_COUNT": str(len(configs)),
+    }
+    for i, (key, value) in enumerate(configs):
+        env[f"GIT_CONFIG_KEY_{i}"] = key
+        env[f"GIT_CONFIG_VALUE_{i}"] = value
     return env
 
 

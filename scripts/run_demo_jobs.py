@@ -46,13 +46,13 @@ def _make_dogfood() -> Path:
 
 
 class FixAgent:
-    def apply_fix(self, checkout, job):
+    def apply_fix(self, checkout, job, build_error=None):
         (checkout / "calc.py").write_text("def add(a, b):\n    return a + b\n")
         return AgentOutcome(made_changes=True, tokens=1420, cost=0.041)
 
 
 class ProtectedPathAgent:
-    def apply_fix(self, checkout, job):
+    def apply_fix(self, checkout, job, build_error=None):
         (checkout / "calc.py").write_text("def add(a, b):\n    return a + b\n")
         wf = checkout / ".github" / "workflows"
         wf.mkdir(parents=True, exist_ok=True)
@@ -61,7 +61,7 @@ class ProtectedPathAgent:
 
 
 class BadFixAgent:
-    def apply_fix(self, checkout, job):
+    def apply_fix(self, checkout, job, build_error=None):
         (checkout / "calc.py").write_text("def add(a, b):\n    return a * b\n")
         return AgentOutcome(made_changes=True, tokens=820, cost=0.02)
 

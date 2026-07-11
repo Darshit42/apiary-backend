@@ -33,6 +33,7 @@ def make_dogfood(tmp: Path, secret: str = "SECRET-MARKER", healthy: bool = False
                                   else "def add(a, b):\n    return a - b  # bug\n")
     (repo / "test_calc.py").write_text(
         "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n")
+    (repo / ".gitignore").write_text("__pycache__/\n*.pyc\n")    # like every real repo
     (repo / "marker.txt").write_text(secret)                     # per-repo secret
     (repo / "vendor").mkdir()
     (repo / "vendor" / "big.bin").write_text("X" * 300_000)      # unrelated, must slice out
@@ -46,7 +47,7 @@ def make_dogfood(tmp: Path, secret: str = "SECRET-MARKER", healthy: bool = False
 class FixAgent:
     """Correctly fixes add() so the test passes."""
 
-    def apply_fix(self, checkout: Path, job: FixJob) -> AgentOutcome:
+    def apply_fix(self, checkout: Path, job: FixJob, build_error=None) -> AgentOutcome:
         (checkout / "calc.py").write_text("def add(a, b):\n    return a + b\n")
         return AgentOutcome(made_changes=True, tokens=900, cost=0.03)
 
@@ -54,7 +55,7 @@ class FixAgent:
 class BadFixAgent:
     """Changes code but leaves the test failing."""
 
-    def apply_fix(self, checkout: Path, job: FixJob) -> AgentOutcome:
+    def apply_fix(self, checkout: Path, job: FixJob, build_error=None) -> AgentOutcome:
         (checkout / "calc.py").write_text("def add(a, b):\n    return a * b\n")
         return AgentOutcome(made_changes=True, tokens=500, cost=0.01)
 
@@ -62,7 +63,7 @@ class BadFixAgent:
 class ProtectedPathAgent:
     """Fixes the code but also touches a protected path (must be vetoed)."""
 
-    def apply_fix(self, checkout: Path, job: FixJob) -> AgentOutcome:
+    def apply_fix(self, checkout: Path, job: FixJob, build_error=None) -> AgentOutcome:
         (checkout / "calc.py").write_text("def add(a, b):\n    return a + b\n")
         (checkout / ".github").mkdir(exist_ok=True)
         (checkout / ".github" / "workflows").mkdir(exist_ok=True)
@@ -73,7 +74,7 @@ class ProtectedPathAgent:
 class BreakAgent:
     """Introduces a regression: breaks add() on a healthy repo (test was passing)."""
 
-    def apply_fix(self, checkout: Path, job: FixJob) -> AgentOutcome:
+    def apply_fix(self, checkout: Path, job: FixJob, build_error=None) -> AgentOutcome:
         (checkout / "calc.py").write_text("def add(a, b):\n    return a - b\n")
         return AgentOutcome(made_changes=True, tokens=200, cost=0.005)
 
@@ -84,7 +85,7 @@ class CrashAgent:
     def __init__(self) -> None:
         self.checkout: Path | None = None
 
-    def apply_fix(self, checkout: Path, job: FixJob) -> AgentOutcome:
+    def apply_fix(self, checkout: Path, job: FixJob, build_error=None) -> AgentOutcome:
         self.checkout = checkout
         raise RuntimeError("boom inside the agent")
 
@@ -98,7 +99,7 @@ class SpyAgent:
         self.marker: str | None = None
         self.token: str | None = None
 
-    def apply_fix(self, checkout: Path, job: FixJob) -> AgentOutcome:
+    def apply_fix(self, checkout: Path, job: FixJob, build_error=None) -> AgentOutcome:
         self.checkout = checkout
         m = checkout / "marker.txt"
         self.marker = m.read_text() if m.exists() else None

@@ -13,7 +13,7 @@ import shutil
 
 from app.config import settings
 from app.executor.base import AgentStrategy, ExecutionResult, FixJob
-from app.executor.checkout import diff_and_stat, reset_to_baseline, sparse_checkout
+from app.executor.checkout import diff_and_stat, sparse_checkout
 from app.executor.detect import detect_test_plan
 from app.executor.ephemeral import ephemeral_workspace
 
@@ -62,7 +62,17 @@ class HostedExecutor:
                 if setup:
                     setup_ok, _ = self._run(workdir, setup, gate_env)
 
-                outcome_agent = self.agent.apply_fix(checkout, job)
+                # Verify the BASE branch FIRST (before the agent), so if it's
+                # already broken we can hand the agent the error and it fixes that
+                # too — the whole point of the fleet: produce a mergeable PR.
+                baseline_passed = None
+                build_error: str | None = None
+                if verify and setup_ok:
+                    baseline_passed, base_out = self._run(workdir, verify, gate_env)
+                    if baseline_passed is False:
+                        build_error = base_out
+
+                outcome_agent = self.agent.apply_fix(checkout, job, build_error=build_error)
                 if not outcome_agent.made_changes:
                     return ExecutionResult(
                         outcome="no_fix", tokens=outcome_agent.tokens,
@@ -71,21 +81,14 @@ class HostedExecutor:
 
                 diff, changed, added, removed = diff_and_stat(checkout)
 
-                # Verify the FIX.
+                # Verify the FIX (agent may have fixed the issue AND the base break).
                 if not verify or not setup_ok:
                     fix_passed, out = True, ("(unverified: no gate)" if not verify
                                             else "(unverified: dependency install failed)")
-                    baseline_passed = None
                 else:
                     fix_passed, out = self._run(workdir, verify, gate_env)
-                    baseline_passed = None
-                    if not fix_passed:
-                        # Did the gate ALSO fail on the unchanged repo? If so the
-                        # repo was already broken — the fix isn't the culprit, so
-                        # open it (flagged). If baseline passed, the fix regressed.
-                        reset_to_baseline(checkout)
-                        baseline_passed, base_out = self._run(workdir, verify, gate_env)
-                        out = f"[fix]\n{out}\n\n[baseline unchanged]\n{base_out}"
+                    if not fix_passed and build_error:
+                        out = f"[fix still failing]\n{out}\n\n[base branch was already broken]"
 
                 regressed = (fix_passed is False and baseline_passed is True)
                 result = ExecutionResult(

@@ -50,7 +50,10 @@ class AgentStrategy(Protocol):
     Must ONLY mutate files inside `checkout_dir`.
     """
 
-    def apply_fix(self, checkout_dir: Path, job: FixJob) -> AgentOutcome:
+    def apply_fix(self, checkout_dir: Path, job: FixJob,
+                  build_error: str | None = None) -> AgentOutcome:
+        """`build_error` is the base branch's build/test failure output (if it was
+        already broken) so the agent can fix that too, not just the issue."""
         ...
 
 

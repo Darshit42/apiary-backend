@@ -35,7 +35,9 @@ class GitHubPROpener:
     def open(self, job: FixJob, diff: str, files_changed: list[str],
              token: str | None, note: str = "") -> str:
         self._note = note
-        branch = f"apiary/issue-{job.issue_number}"
+        # Unique per run so a re-run never collides with an existing branch/PR
+        # (a fixed name gets a non-fast-forward rejection the second time).
+        branch = f"apiary/issue-{job.issue_number}-{str(job.job_id)[:8]}"
         # Slice the changed paths (plus predicted) so `git apply` has its targets.
         slice_paths = sorted(set(files_changed) | set(job.predicted_paths))
         with ephemeral_workspace(job.org_id, job.job_id) as ws:

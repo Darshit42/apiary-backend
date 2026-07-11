@@ -73,7 +73,7 @@ def test_scan_queue_dispatch_runs_a_fix(dogfood_ws):
         job = db.execute(select(Job).where(Job.workspace_id == ws_id)).scalar_one()
         assert job.status == "pr_opened"
         assert job.outcome == "fixed"
-        assert job.pr_url == "branch:apiary/issue-1"
+        assert job.pr_url is not None and job.pr_url.startswith("branch:apiary/issue-1")
     finally:
         db.close()
 

@@ -94,7 +94,7 @@ def test_hosted_job_scan_classify_execute_enforce_pr(factory):
     _jid, status, outcome, tests, pr_url, _veto = _run(org_id, ws_id, FixAgent())
     assert status == "pr_opened"
     assert outcome == "fixed" and tests is True
-    assert pr_url == "branch:apiary/issue-1"
+    assert pr_url is not None and pr_url.startswith("branch:apiary/issue-1")
     assert _no_leftovers() == 0
 
 

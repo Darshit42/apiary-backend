@@ -35,13 +35,15 @@ def shred(path: Path) -> None:
     of transient Windows file locks (a just-exited agent/git process can briefly
     hold a handle) — retries with short backoff so cleanup is reliable.
     """
-    for attempt in range(6):
+    # npm/vite leave a lingering esbuild service that briefly holds node_modules,
+    # so retry longer for those. ~15s total is plenty for handles to release.
+    for attempt in range(10):
         if not path.exists():
             return
         shutil.rmtree(path, onerror=_force_rw)   # onerror swallows; may leave locked files
         if not path.exists():
             return
-        time.sleep(0.3 * (attempt + 1))          # let the OS release lingering handles
+        time.sleep(min(0.4 * (attempt + 1), 2.0))  # backoff, capped
 
 
 @contextmanager

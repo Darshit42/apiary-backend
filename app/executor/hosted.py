@@ -13,7 +13,7 @@ import shutil
 
 from app.config import settings
 from app.executor.base import AgentStrategy, ExecutionResult, FixJob
-from app.executor.checkout import diff_and_stat, sparse_checkout
+from app.executor.checkout import diff_and_stat, reset_to_baseline, sparse_checkout
 from app.executor.detect import detect_test_plan
 from app.executor.ephemeral import ephemeral_workspace
 
@@ -48,6 +48,20 @@ class HostedExecutor:
                                 job.predicted_paths, token)
                 token = None                          # done with auth; drop the ref
 
+                # Resolve the gate: detected plan, else the job's explicit command.
+                plan = detect_test_plan(checkout)
+                if plan is not None:
+                    workdir, setup, verify, gate_env = (
+                        plan.workdir, plan.setup, plan.verify, plan.env)
+                elif job.test_command:
+                    workdir, setup, verify, gate_env = checkout, [], [job.test_command], {}
+                else:
+                    workdir, setup, verify, gate_env = checkout, [], [], {}
+
+                setup_ok = True
+                if setup:
+                    setup_ok, _ = self._run(workdir, setup, gate_env)
+
                 outcome_agent = self.agent.apply_fix(checkout, job)
                 if not outcome_agent.made_changes:
                     return ExecutionResult(
@@ -56,14 +70,33 @@ class HostedExecutor:
                     )
 
                 diff, changed, added, removed = diff_and_stat(checkout)
-                passed, test_output = self._run_tests(job, checkout)
-                return ExecutionResult(
-                    outcome="fixed" if passed else "test_failed",
+
+                # Verify the FIX.
+                if not verify or not setup_ok:
+                    fix_passed, out = True, ("(unverified: no gate)" if not verify
+                                            else "(unverified: dependency install failed)")
+                    baseline_passed = None
+                else:
+                    fix_passed, out = self._run(workdir, verify, gate_env)
+                    baseline_passed = None
+                    if not fix_passed:
+                        # Did the gate ALSO fail on the unchanged repo? If so the
+                        # repo was already broken — the fix isn't the culprit, so
+                        # open it (flagged). If baseline passed, the fix regressed.
+                        reset_to_baseline(checkout)
+                        baseline_passed, base_out = self._run(workdir, verify, gate_env)
+                        out = f"[fix]\n{out}\n\n[baseline unchanged]\n{base_out}"
+
+                regressed = (fix_passed is False and baseline_passed is True)
+                result = ExecutionResult(
+                    outcome="test_failed" if regressed else "fixed",
                     diff=diff, files_changed=changed,
                     lines_added=added, lines_removed=removed,
-                    tests_passed=passed, test_output=test_output,
+                    tests_passed=fix_passed, baseline_passed=baseline_passed,
+                    test_output=out[-4000:],
                     tokens=outcome_agent.tokens, cost=outcome_agent.cost,
                 )
+                return result
             except Exception as exc:  # noqa: BLE001 — turn any failure into a result
                 return ExecutionResult(outcome="error", error=str(exc)[:900])
             finally:
@@ -71,18 +104,8 @@ class HostedExecutor:
                 del token
         # workspace (and every byte of client code) is now destroyed.
 
-    def _run_tests(self, job: FixJob, checkout: Path) -> tuple[bool, str]:
-        # Auto-detect the gate that fits the repo (node/python/go/rust); fall back
-        # to the job's explicit test_command; else it's unverified.
-        plan = detect_test_plan(checkout)
-        if plan is not None:
-            return self._run_steps(plan.workdir, plan.steps, plan.env)
-        if job.test_command:
-            return self._run_steps(checkout, [job.test_command], {})
-        return True, "(no tests detected or configured)"
-
-    def _run_steps(self, workdir: Path, steps: list[list[str]],
-                   extra_env: dict[str, str]) -> tuple[bool, str]:
+    def _run(self, workdir: Path, steps: list[list[str]],
+             extra_env: dict[str, str]) -> tuple[bool, str]:
         env = {**os.environ, **extra_env}
         chunks: list[str] = []
         for step in steps:

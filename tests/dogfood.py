@@ -19,8 +19,9 @@ def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=str(repo), check=True, capture_output=True)
 
 
-def make_dogfood(tmp: Path, secret: str = "SECRET-MARKER") -> Path:
-    """A repo whose test fails until add() is fixed. `secret` is unique per repo
+def make_dogfood(tmp: Path, secret: str = "SECRET-MARKER", healthy: bool = False) -> Path:
+    """A repo whose test fails until add() is fixed (`healthy=True` -> the test
+    passes on the base branch, for regression tests). `secret` is unique per repo
     so cross-org tests can prove a job only ever saw its own org's code."""
     repo = tmp / "repo"
     repo.mkdir(parents=True)
@@ -28,7 +29,8 @@ def make_dogfood(tmp: Path, secret: str = "SECRET-MARKER") -> Path:
     _git(repo, "config", "user.email", "t@t.dev")
     _git(repo, "config", "user.name", "t")
     _git(repo, "config", "receive.denyCurrentBranch", "ignore")  # allow branch pushes
-    (repo / "calc.py").write_text("def add(a, b):\n    return a - b  # bug\n")
+    (repo / "calc.py").write_text("def add(a, b):\n    return a + b\n" if healthy
+                                  else "def add(a, b):\n    return a - b  # bug\n")
     (repo / "test_calc.py").write_text(
         "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n")
     (repo / "marker.txt").write_text(secret)                     # per-repo secret
@@ -66,6 +68,14 @@ class ProtectedPathAgent:
         (checkout / ".github" / "workflows").mkdir(exist_ok=True)
         (checkout / ".github" / "workflows" / "evil.yml").write_text("on: push\n")
         return AgentOutcome(made_changes=True, tokens=700, cost=0.02)
+
+
+class BreakAgent:
+    """Introduces a regression: breaks add() on a healthy repo (test was passing)."""
+
+    def apply_fix(self, checkout: Path, job: FixJob) -> AgentOutcome:
+        (checkout / "calc.py").write_text("def add(a, b):\n    return a - b\n")
+        return AgentOutcome(made_changes=True, tokens=200, cost=0.005)
 
 
 class CrashAgent:

@@ -48,8 +48,12 @@ def enforce(result: ExecutionResult,
         return Verdict(False, "agent made no changes")
     if not result.files_changed:
         return Verdict(False, "no files changed")
-    if result.tests_passed is not True:
-        return Verdict(False, "tests did not pass")
+    # 'test_failed' means the fix REGRESSED a build/test that passed on the base
+    # branch — never open that. A fix that fails a gate the base branch ALSO fails
+    # is not a regression (the repo was already broken): the executor labels it
+    # 'fixed', and it opens as an UNVERIFIED PR for human review (never merged).
+    if result.outcome == "test_failed":
+        return Verdict(False, "fix regressed a check that passed on the base branch")
     hits = [f for f in result.files_changed if is_protected(f, protected)]
     if hits:
         return Verdict(False, f"diff touches protected path(s): {', '.join(sorted(hits))}")

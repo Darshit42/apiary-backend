@@ -23,7 +23,8 @@ from app.executor.ephemeral import ephemeral_workspace
 
 
 class PROpener(Protocol):
-    def open(self, job: FixJob, diff: str, files_changed: list[str], token: str | None) -> str:
+    def open(self, job: FixJob, diff: str, files_changed: list[str],
+             token: str | None, note: str = "") -> str:
         ...
 
 
@@ -31,7 +32,9 @@ class GitHubPROpener:
     """Apply the authorized diff, push a branch, open a PR (GitHub) or return a
     branch ref (local remotes)."""
 
-    def open(self, job: FixJob, diff: str, files_changed: list[str], token: str | None) -> str:
+    def open(self, job: FixJob, diff: str, files_changed: list[str],
+             token: str | None, note: str = "") -> str:
+        self._note = note
         branch = f"apiary/issue-{job.issue_number}"
         # Slice the changed paths (plus predicted) so `git apply` has its targets.
         slice_paths = sorted(set(files_changed) | set(job.predicted_paths))
@@ -63,11 +66,12 @@ class GitHubPROpener:
         if not job.remote_url.startswith("http") or "github.com" not in job.remote_url:
             return f"branch:{branch}"
         api = f"{settings.github_api_url.rstrip('/')}/repos/{job.repo_slug}/pulls"
+        extra = f"\n\n> ⚠️ {self._note}" if getattr(self, "_note", "") else ""
         body = json.dumps({
             "title": f"Apiary fix for #{job.issue_number}: {job.issue_title}",
             "head": branch, "base": job.base_branch,
             "body": f"Automated fix for issue #{job.issue_number}. Review required — "
-                    "Apiary never merges.",
+                    f"Apiary never merges.{extra}",
         }).encode()
         req = urllib.request.Request(api, data=body, method="POST", headers={
             "Authorization": f"Bearer {token}",

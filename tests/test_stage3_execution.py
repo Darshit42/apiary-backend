@@ -24,6 +24,7 @@ from app.tenancy import bind_org, unscoped_session
 from tests.dogfood import (
     TEST_COMMAND,
     BadFixAgent,
+    BreakAgent,
     CrashAgent,
     FixAgent,
     ProtectedPathAgent,
@@ -38,8 +39,8 @@ def factory(tmp_path_factory):
     up all created orgs (cascades to workspaces/issues/jobs/credentials)."""
     org_ids: list[uuid.UUID] = []
 
-    def _make(secret: str = "SECRET", token: str | None = None):
-        repo = make_dogfood(Path(tempfile.mkdtemp()), secret=secret)
+    def _make(secret: str = "SECRET", token: str | None = None, healthy: bool = False):
+        repo = make_dogfood(Path(tempfile.mkdtemp()), secret=secret, healthy=healthy)
         with unscoped_session() as db:
             org = Org(name="O", slug=f"o-{uuid.uuid4().hex[:10]}")
             db.add(org)
@@ -153,9 +154,11 @@ def test_teardown_on_success(factory):
 
 
 def test_teardown_on_test_failure(factory):
+    # Dogfood's test fails on the base branch (the bug), so a fix that also fails
+    # is NOT a regression — it opens UNVERIFIED (baseline-aware gating). Either
+    # way the sandbox is destroyed, which is what this asserts.
     org_id, ws_id, _ = factory()
-    _jid, status, outcome, tests, pr, _veto = _run(org_id, ws_id, BadFixAgent())
-    assert outcome in ("test_failed", "vetoed") and pr is None
+    _run(org_id, ws_id, BadFixAgent())
     assert _no_leftovers() == 0
 
 
@@ -167,6 +170,29 @@ def test_teardown_on_agent_crash(factory):
     assert crash.checkout is not None
     assert not crash.checkout.parent.exists()      # the ephemeral dir is gone
     assert _no_leftovers() == 0
+
+
+def test_regression_is_blocked(factory):
+    # Healthy repo (test passes on base). A fix that BREAKS it is a regression ->
+    # never opened.
+    org_id, ws_id, _ = factory(healthy=True)
+    _jid, status, outcome, tests, pr, veto = _run(org_id, ws_id, BreakAgent())
+    assert status == "failed"
+    assert outcome == "test_failed"
+    assert pr is None
+    assert "regress" in (veto or "")
+
+
+def test_unverified_pr_when_base_branch_already_broken(factory):
+    # Base branch's test already fails (the bug). A change that doesn't fix it is
+    # not a regression -> opens an UNVERIFIED PR (flagged) rather than blocking,
+    # so the fleet stays autonomous and a human reviews.
+    org_id, ws_id, _ = factory()
+    _jid, status, outcome, tests, pr, veto = _run(org_id, ws_id, BadFixAgent())
+    assert status == "pr_opened"
+    assert tests is False                 # the gate didn't pass...
+    assert pr is not None                 # ...but it opened anyway (baseline broken)
+    assert "unverified" in (veto or "").lower()
 
 
 def test_ephemeral_context_shreds_on_exception():
@@ -252,8 +278,12 @@ def test_enforcer_unit_rules():
     assert enforce(ok).authorized
     assert not enforce(ExecutionResult(outcome="fixed", files_changed=[".github/x.yml"],
                                        tests_passed=True)).authorized
-    assert not enforce(ExecutionResult(outcome="fixed", files_changed=["a.py"],
+    # a regression (fix broke a passing gate) is labelled test_failed -> blocked
+    assert not enforce(ExecutionResult(outcome="test_failed", files_changed=["a.py"],
                                        tests_passed=False)).authorized
+    # an unverified fix (gate never passed at baseline) is 'fixed' -> allowed
+    assert enforce(ExecutionResult(outcome="fixed", files_changed=["a.py"],
+                                   tests_passed=False, baseline_passed=False)).authorized
     assert not enforce(ExecutionResult(outcome="no_fix")).authorized
     assert not enforce(ExecutionResult(outcome="error", error="x")).authorized
     assert is_protected(".github/workflows/ci.yml", (".github/",))

@@ -122,8 +122,8 @@ def run_fix_job(db: Session, job: Job, agent: AgentStrategy,
     job.lines_removed = result.lines_removed
     job.tokens = result.tokens
     job.cost = result.cost
-    # Surface WHY tests failed (last lines of the build/test output) so a failed
-    # job is diagnosable in the UI, not just "tests did not pass".
+    # Surface WHY it failed (last lines of the build/test output) so a failed job
+    # is diagnosable in the UI, not just "tests did not pass".
     job.error = result.error
     if result.outcome == "test_failed" and result.test_output:
         job.error = result.test_output[-800:]
@@ -131,14 +131,26 @@ def run_fix_job(db: Session, job: Job, agent: AgentStrategy,
     # ENFORCER VERDICT — control plane, over the ACTUAL returned diff.
     verdict = enforce(result)
     if not verdict.authorized:
-        job.status = "vetoed" if result.outcome == "fixed" else "failed"
+        # Protected-path veto on a fix -> 'vetoed'; everything else -> 'failed'.
         if result.outcome == "fixed":
+            job.status = "vetoed"
             job.outcome = "vetoed"
+        else:
+            job.status = "failed"
         job.veto_reason = verdict.reason
     else:
-        # Authorized -> open the PR (control-plane action, its own ephemeral job).
-        job.pr_url = opener.open(fixjob, result.diff, result.files_changed, get_token())
+        # Authorized -> open the PR. If the fix couldn't be verified (the base
+        # branch already failed its build/tests), open it UNVERIFIED and flag it
+        # for careful human review — the fleet still never merges.
+        unverified = result.tests_passed is not True
+        note = ("Opened UNVERIFIED: the build/tests were already failing on the "
+                "base branch, so this fix could not be verified. Review carefully."
+                if unverified else "")
+        job.pr_url = opener.open(fixjob, result.diff, result.files_changed,
+                                 get_token(), note=note)
         job.status = "pr_opened"
+        if unverified:
+            job.veto_reason = "unverified — base branch build/tests already failing"
 
     job.finished_at = _now()
     db.commit()

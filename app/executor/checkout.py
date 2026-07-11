@@ -106,6 +106,14 @@ def sparse_checkout(dest: Path, remote_url: str, base_branch: str,
     _git(["config", "user.name", "Apiary Fleet"], cwd=dest, token=None)
 
 
+def reset_to_baseline(dest: Path) -> None:
+    """Discard the agent's changes to get back to the pristine base commit, so the
+    gate can be run on the unchanged repo. Keeps ignored files (e.g. node_modules)
+    so a prior install is reused."""
+    _git(["reset", "--hard", "HEAD"], cwd=dest, token=None)   # revert tracked files
+    _git(["clean", "-fd"], cwd=dest, token=None)              # drop new untracked (not ignored)
+
+
 def working_tree_files(dest: Path) -> list[str]:
     """Files actually materialized ON DISK (excludes .git), i.e. the real slice.
 

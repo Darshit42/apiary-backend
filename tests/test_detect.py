@@ -16,8 +16,8 @@ def test_detects_node_build():
     (d / "package.json").write_text('{"scripts": {"build": "vite build", "test": "vitest"}}')
     plan = detect_test_plan(d)
     assert plan and plan.label == "node"
-    assert plan.steps[0][0] == "npm"                 # install first
-    assert ["npm", "run", "build"] in plan.steps     # prefers build
+    assert plan.setup[0][0] == "npm"                 # install first (setup)
+    assert ["npm", "run", "build"] in plan.verify    # prefers build as the gate
     assert plan.env.get("CI") == "true"
 
 
@@ -27,7 +27,7 @@ def test_detects_node_in_subdir():
     (d / "frontend" / "package.json").write_text('{"scripts": {"test": "jest"}}')
     plan = detect_test_plan(d)
     assert plan and plan.workdir.name == "frontend"
-    assert ["npm", "run", "test"] in plan.steps
+    assert ["npm", "run", "test"] in plan.verify
 
 
 def test_detects_python():
@@ -35,7 +35,8 @@ def test_detects_python():
     (d / "pyproject.toml").write_text("[project]\nname='x'\n")
     plan = detect_test_plan(d)
     assert plan and plan.label == "python"
-    assert plan.steps == [["python", "-m", "pytest", "-q"]]
+    assert plan.verify == [["python", "-m", "pytest", "-q"]]
+    assert plan.setup == []
 
 
 def test_detects_go():

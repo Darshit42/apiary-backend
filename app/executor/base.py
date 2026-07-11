@@ -66,7 +66,8 @@ class ExecutionResult:
     files_changed: list[str] = field(default_factory=list)
     lines_added: int = 0
     lines_removed: int = 0
-    tests_passed: bool | None = None
+    tests_passed: bool | None = None     # did the gate pass AFTER the fix?
+    baseline_passed: bool | None = None  # did the gate pass on the UNCHANGED repo?
     test_output: str = ""
     tokens: int = 0
     cost: float = 0.0
